@@ -6,7 +6,7 @@ None of the routes below needs Graph sign-in on your PC or an Exchange Online ma
 
 | route | you need | gets you | effort |
 |---|---|---|---|
-| **Power Automate flow → OneDrive folder** (`kbmail teams import`, or `kbmail sync` with `sync.teams: true`) | Power Automate with the Microsoft Teams and OneDrive for Business connectors (standard, no premium licence) | new messages in all your chats, every few hours | build the flow once (15 min) |
+| **Power Automate flow → OneDrive folder** (`kbmail teams import`, or `kbmail sync` with `sync.teams: true`) | Power Automate with the Microsoft Teams and OneDrive for Business connectors, plus SharePoint for chat files (all standard, no premium licence) | new messages in all your chats every few hours, and the files shared in them | build the flow once (15-25 min) |
 | **Pasted text** (`kbmail teams import-text`) | nothing | any chat you copy from the Teams window | per chat |
 | **Meeting transcripts** (`.vtt` / `.docx` into `raw/inbox/`) | transcripts enabled for the meeting | what was said, by whom | per meeting |
 
@@ -20,8 +20,8 @@ recent messages as JSON files in your OneDrive. The OneDrive sync client brings 
 and kbmail imports them.
 
 **Is it allowed?** Power Automate is governed by IT separately from Graph: DLP policies decide
-which connectors may be used together. If you can save and run the flow below, the Teams and
-OneDrive for Business connectors are allowed for you. If the flow is blocked by a DLP policy or
+which connectors may be used together. If you can save and run the flow below, the Teams, OneDrive
+for Business and (for chat files) SharePoint connectors are allowed for you. If the flow is blocked by a DLP policy or
 disabled by an admin, that is a control. Stop there and use pasted text, or ask IT. The flow reads
 only chats you are a member of, and the files stay in your own OneDrive.
 
@@ -61,6 +61,34 @@ these actions in order. "Expression" means the *fx* box, typed exactly as shown:
         string(addProperty(addProperty(json('{}'), 'chat', item()), 'messages', body('Get_messages_in_a_chat')?['value']))
         ```
         If you renamed an action, use its new name, with spaces as `_`.
+   5. *(Optional, chat files)* Download the files shared in these messages, so kbmail adds them
+      to the KB like mail attachments. Still under **True**, after the Create file above:
+      1. **Data Operation → Filter array.** *From*: expression
+         `body('Get_messages_in_a_chat')?['value']`. In advanced mode:
+         `@greater(length(item()?['attachments']), 0)`
+      2. **Apply to each** over the *Body* of that Filter array. Inside it, another **Apply to
+         each** over the expression `item()?['attachments']`. Inside that one:
+         1. **Control → Condition**: expression `item()?['contentType']` *is equal to*
+            `reference`. Files are `reference` attachments, while quoted replies and cards are
+            not. Under **True**:
+         2. **SharePoint → Get file content using path**
+            - *Site Address*: **Enter custom value**, expression
+              `join(take(split(item()?['contentUrl'], '/'), 5), '/')`
+            - *File Path*: expression
+              `concat('/', join(skip(split(item()?['contentUrl'], '/'), 5), '/'))`
+         3. **OneDrive for Business → Create file**
+            - *Folder Path*: `/kb-teams/files`
+            - *File Name*: expression `concat(item()?['id'], '_', item()?['name'])`
+            - *File Content*: the *File Content* output of Get file content using path
+
+      A shared file lives where its link points: in your OneDrive for files you sent, in the
+      sender's OneDrive for files others sent, and on the team site for files from a channel. The
+      two expressions split the link into that site and the file's path. The SharePoint connector
+      reads the file with your own access, the same as opening the link in Teams. If a file can't
+      be read (access removed, file deleted or moved), that step fails and the run shows as failed.
+      The chat messages were saved before it, and kbmail lists the file as not downloaded. If the
+      step says a file isn't found and its link contains `%20`, wrap `item()?['contentUrl']` in
+      `decodeUriComponent(...)` in both expressions.
 
 The flow asks every chat for new messages. A chat's `lastUpdatedDateTime` in List chats can't be
 used to skip quiet chats: it changes only when the chat is renamed or its members change, not when
@@ -91,6 +119,13 @@ Change that line, or delete it to use the default.
 `kb-teams/_imported/`, so each file is read once. Delete `_imported` whenever you like. The
 4-hour look-back on a 3-hourly flow overlaps by an hour, and kbmail de-duplicates by message id.
 
+Chat files in `kb-teams/files/` are copied next to their chat-day record as attachments, with the
+same size limit as mail (`outlook.attachment_max_mb`). KB selection and `kb convert` then treat them
+like mail attachments: Office files and PDFs become Markdown, and images go to the image review.
+The chat text keeps a `[file: name](link)` line for every shared file. If a file syncs after its
+chat, a later import links it. `kbmail teams import` reports how many shared files are still
+waiting.
+
 ### Limits
 
 - **Starts from now.** The flow only picks up messages from the look-back window, at most 50 per
@@ -101,8 +136,8 @@ Change that line, or delete it to use the default.
   connection that needs a fresh sign-in is a common cause, and the flow's run history shows the
   failures. Run it once with a longer look-back, such as `addHours(utcNow(), -48)`, to catch up.
 - **Chats only.** Channel posts are not covered, so paste important channel threads.
-- Each file holds the message text plus attachment names and links. File contents stay in
-  OneDrive.
+- Without step 5, kbmail keeps only the name and link of each shared file. With it, a copy of
+  each file stays in `kb-teams/_imported/files/` in your OneDrive until you delete it.
 
 ## Pasted chat text
 

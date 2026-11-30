@@ -18,7 +18,7 @@ import json
 import re
 from datetime import datetime
 
-from kbmail.records import message_id_for, message_index, write_message
+from kbmail.records import message_id_for, message_index, message_paths, read_message, write_message
 from kbmail.textutil import now_iso, parse_dt, short_hash
 from kbmail.workspace import Workspace
 
@@ -77,14 +77,102 @@ def write_chat_day(
         "conversation_id": chat_key,
         "conversation_topic": title,
         "messages": len(msgs),
-        "attachments": [],
     }
+    refs = list({f["id"]: f for m in msgs for f in m.get("files") or []}.values())
+    meta["attachments"] = link_files(ws, meta, refs)
     old = index.get(mid)
+    changed = len(stored) != before or not old or _linked(old) != _linked(meta)
     meta["exported_at"] = (old or {}).get("exported_at") or now_iso()
-    meta["updated_at"] = now_iso() if len(stored) != before or not old else (old or {}).get("updated_at", "")
+    meta["updated_at"] = now_iso() if changed else (old or {}).get("updated_at", "")
     write_message(ws, meta, body)
     index.upsert(meta)
     return mid
+
+
+# ---------------------------------------------------------------- files shared in chats
+
+NOT_DOWNLOADED = "not downloaded yet (chat files: docs/teams.md)"
+
+
+def file_refs(message: dict) -> list[dict]:
+    """Files shared in a Graph chat message: 'reference' attachments that point into OneDrive or SharePoint."""
+    return [
+        {"id": a["id"], "name": a["name"], "url": a.get("contentUrl") or ""}
+        for a in message.get("attachments") or []
+        if a.get("contentType") == "reference" and a.get("id") and a.get("name")
+    ]
+
+
+def _linked(meta: dict) -> list[str]:
+    return sorted(a.get("file", "") for a in meta.get("attachments") or [])
+
+
+def _downloaded(ws: Workspace, att_id: str):
+    """The copy the flow saved as files/<attachment id>_<name>, waiting or already imported."""
+    import glob
+
+    root = import_dir(ws)
+    for d in (root / "files", root / "_imported" / "files"):
+        hits = sorted(d.glob(glob.escape(att_id) + "_*")) if d.is_dir() else []
+        if hits:
+            return hits[0]
+    return None
+
+
+def link_files(ws: Workspace, meta: dict, refs: list[dict]) -> list[dict]:
+    """Attachment entries for the files shared in a chat-day, in the shape mail attachments use.
+
+    The flow downloads each file into teams.import_dir/files/; it is copied next to the record,
+    so `kb convert` and the wiki treat it like a mail attachment. A file that hasn't synced yet
+    is listed as not downloaded and linked by a later import.
+    """
+    import shutil
+
+    files_dir = message_paths(ws, meta)[1]
+    max_bytes = int(ws.cfg("outlook.attachment_max_mb", 25) * 1_000_000)
+    out = []
+    for r in refs:
+        safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", r["name"])[:150] or "file"
+        dst = files_dir / f"{short_hash(r['id'], 6)}_{safe}"
+        rec = {"name": r["name"], "inline": False, "id": r["id"], "url": r["url"]}
+        src = None if dst.exists() else _downloaded(ws, r["id"])
+        if src is not None and src.stat().st_size > max_bytes:
+            rec["skipped"] = f"larger than {max_bytes // 1_000_000} MB"
+        elif src is not None:
+            files_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            if src.parent == import_dir(ws) / "files":  # read once; later references find it in _imported
+                done = src.parent.parent / "_imported" / "files"
+                done.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), done / src.name)
+        if dst.exists():
+            rec.update(bytes=dst.stat().st_size, file=ws.rel(dst))
+        elif "skipped" not in rec:
+            rec["skipped"] = NOT_DOWNLOADED
+        out.append(rec)
+    return out
+
+
+def link_late_files(ws: Workspace, index) -> int:
+    """Attach files that synced after their chat's messages were imported. Returns how many were linked."""
+    if not (import_dir(ws) / "files").is_dir():
+        return 0
+    linked = 0
+    for rec in list(index.all()):
+        atts = rec.get("attachments") or []
+        if rec.get("source") != "teams" or not any(a.get("skipped") == NOT_DOWNLOADED for a in atts):
+            continue
+        meta, body = read_message(ws, rec)
+        refs = [{"id": a["id"], "name": a["name"], "url": a.get("url", "")} for a in atts if a.get("id")]
+        new = link_files(ws, meta, refs)
+        gained = sum(1 for a in new if a.get("file")) - sum(1 for a in atts if a.get("file"))
+        if gained:
+            meta["attachments"] = new
+            meta["updated_at"] = now_iso()
+            write_message(ws, meta, body)
+            index.upsert(meta)
+            linked += gained
+    return linked
 
 
 def known_names(ws: Workspace) -> dict[str, str]:
@@ -132,6 +220,7 @@ def ingest_graph_chat(ws: Workspace, index, chat: dict, messages: list[dict], kn
                 "time": created.isoformat(),
                 "from": {"name": who["name"], "email": who["email"]},
                 "text": text,
+                "files": file_refs(m),
             }
         )
     # Without a member list (Power Automate's "List chats" has none), the people who spoke stand in.
@@ -197,7 +286,12 @@ def import_graph_json(ws: Workspace, paths: list[str] | None = None, move: bool 
     files: list[Path] = []
     for p in [Path(x) for x in paths] if paths else [folder]:
         p = p if p.is_absolute() else ws.path(str(p)) if not p.exists() else p
-        files += sorted(f for f in p.rglob("*.json") if "_imported" not in f.parts) if p.is_dir() else [p]
+        # files/ holds the chat files the flow downloaded (a shared .json among them), not chat data.
+        files += (
+            sorted(f for f in p.rglob("*.json") if not {"_imported", "files"} & set(f.relative_to(p).parts[:-1]))
+            if p.is_dir()
+            else [p]
+        )
     chats: dict[str, dict] = {}
     msgs: dict[str, dict[str, dict]] = {}
     for f in files:
@@ -219,6 +313,7 @@ def import_graph_json(ws: Workspace, paths: list[str] | None = None, move: bool 
         got, recs = ingest_graph_chat(ws, index, chat, list(by_id.values()), known=known)
         n_msgs += got
         n_records += recs
+    late = link_late_files(ws, index)
     index.save()
     if move:
         for f in files:
@@ -227,7 +322,19 @@ def import_graph_json(ws: Workspace, paths: list[str] | None = None, move: bool 
                 done.mkdir(exist_ok=True)
                 shutil.move(str(f), done / f.name)
     ws.record_run("export_teams", messages=n_msgs, records=n_records, route="folder")
-    log(f"Teams: {n_msgs} message(s) from {len(msgs)} chat(s) -> {n_records} chat-day record(s).")
+    waiting = sum(
+        1
+        for r in index.all()
+        if r.get("source") == "teams"
+        for a in r.get("attachments") or []
+        if a.get("skipped") == NOT_DOWNLOADED
+    )
+    log(
+        f"Teams: {n_msgs} message(s) from {len(msgs)} chat(s) -> {n_records} chat-day record(s)"
+        + (f"; {late} chat file(s) linked that synced late" if late else "")
+        + (f"; {waiting} shared file(s) not downloaded yet" if waiting else "")
+        + "."
+    )
     return {"messages": n_msgs, "records": n_records, "chats": len(msgs)}
 
 

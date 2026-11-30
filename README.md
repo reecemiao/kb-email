@@ -261,7 +261,8 @@ The same pipeline works on Teams chats: each chat-day becomes one record (`sourc
 Graph sign-in on the PC and no Exchange Online mailbox is needed:
 
 - **Power Automate flow:** a flow that you build once saves your recent chats as JSON in a
-  OneDrive folder every few hours. `kbmail teams import` (or `kbmail sync` with `sync.teams: true`)
+  OneDrive folder every few hours. It can also download the files shared in them, which become
+  attachments like in mail. `kbmail teams import` (or `kbmail sync` with `sync.teams: true`)
   imports what OneDrive syncs down.
 - **Pasted text:** `kbmail teams import-text` for chats copied from the Teams window, for example
   the older history of a chat.

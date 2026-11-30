@@ -16,7 +16,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-teams = ["msal>=1.28", "requests>=2.31"]
 directory = [
     "ldap3>=2.9",
     "pycryptodome>=3.20",

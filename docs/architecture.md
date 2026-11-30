@@ -279,5 +279,4 @@ place to add one (e.g. a local sentence-transformers index) if the wiki grows pa
   tracking numbers are knowledge worth keeping. After "is", only a value with a digit or
   symbol counts as a password, so "the password is required" keeps its text.
 * Copilot instructions forbid sending content to external services and storing non-work personal data.
-* The MSAL token cache (Teams) is git-ignored in the workspace.
 * `kbmail` never sends mail. `draft-outlook` only saves to Drafts.

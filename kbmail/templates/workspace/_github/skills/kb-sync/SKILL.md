@@ -5,7 +5,7 @@ description: "Delta update of the whole workspace: runs `kbmail sync` and works 
 Bring the workspace up to date, working only on deltas.
 
 1. Run `kbmail sync` (add `--skip-export` if the user already exported or is not on Windows; add
-   `--teams` if Teams export is configured). It exports new mail, applies the rules, prepares all
+   `--teams` if the Teams flow folder is set up and sync.teams is off). It exports new mail, applies the rules, prepares all
    queues and prints `kbmail status`.
    - Exit code `1`, or a "Next" item starting with `WARNING:`: an export step failed (Outlook closed,
      Teams sign-in expired, VPN down) or no mail was exported for days. Tell the user what failed and

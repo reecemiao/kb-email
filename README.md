@@ -19,7 +19,7 @@ Nothing needs an API key: the only LLM is the Copilot you already have in VS Cod
 ```mermaid
 flowchart LR
   OL["Outlook (pywin32)"] -->|kbmail export| D["data/messages + state/index.jsonl"]
-  TM["Teams (Graph)"] -->|kbmail teams export| D
+  TM["Teams (Power Automate → OneDrive)"] -->|kbmail teams import| D
   D -->|rules.yaml| L{labels}
   D -->|/kb-label| L
   L -->|kbmail review| C[confirmed labels]
@@ -43,7 +43,7 @@ Uses [uv](https://docs.astral.sh/uv/) **0.12.13 or newer** (`winget install astr
 ```powershell
 git clone https://github.com/reecemiao/kb-email
 cd kb-email
-uv tool install -e ".[teams]"   # puts `kbmail` on PATH; drop [teams] if you don't need the Teams exporter
+uv tool install -e .            # puts `kbmail` on PATH
 kbmail init C:\kb               # creates your private workspace (config, skills, agent, wiki skeleton)
 ```
 
@@ -82,7 +82,7 @@ security commonly blocks. From 0.12.13 on, uv builds the launcher in memory inst
    winget upgrade astral-sh.uv    # winget
    pip install -U uv              # pip / pipx (pipx upgrade uv)
    uv --version                   # 0.12.13 or newer
-   uv tool install -e ".[teams]" --reinstall
+   uv tool install -e . --reinstall
    ```
 2. If writing `.exe` files under `%APPDATA%` is blocked as well, install with plain pip into a venv,
    then make `kbmail` callable through a `.cmd` shim. A `.cmd` file is a text script, not an
@@ -90,7 +90,7 @@ security commonly blocks. From 0.12.13 on, uv builds the launcher in memory inst
    must be on PATH:
    ```powershell
    py -3.12 -m venv C:\PYTHON\kbmail-venv      # or: uv venv --seed C:\PYTHON\kbmail-venv
-   C:\PYTHON\kbmail-venv\Scripts\python -m pip install -e ".[teams]"
+   C:\PYTHON\kbmail-venv\Scripts\python -m pip install -e .
    # kbmail.cmd in a folder on PATH (uv tool update-shell puts %USERPROFILE%\.local\bin on PATH):
    New-Item -ItemType Directory -Force "$env:USERPROFILE\.local\bin" | Out-Null
    Set-Content "$env:USERPROFILE\.local\bin\kbmail.cmd" '@"C:\PYTHON\kbmail-venv\Scripts\python.exe" -m kbmail %*'
@@ -258,23 +258,16 @@ other commands write in the meantime.
 ## Teams
 
 The same pipeline works on Teams chats: each chat-day becomes one record (`source: teams`). No
-access to the Entra ID portal is needed:
+Graph sign-in on the PC and no Exchange Online mailbox is needed:
 
-- **Graph PowerShell** (default): `scripts/teams-export.ps1` signs in with Microsoft's own Graph
-  PowerShell app (`Install-Module Microsoft.Graph.Authentication -Scope CurrentUser`, no admin).
-  `kbmail teams export` runs it and imports the result, with deltas. Run
-  `.\scripts\teams-export.ps1 -Test` first to see whether your tenant allows it.
-- **Graph blocked, or mailbox on-premises:** a Power Automate flow that you build once saves your
-  recent chats as JSON in a OneDrive folder every few hours, and `teams.via: folder` imports what
-  OneDrive syncs down. For older history, IT can export your chats to a PST, which kbmail reads
-  through Outlook.
-- **No API at all:** "Share to Outlook" for important threads (Exchange Online mailboxes only; they
-  arrive as mail), `kbmail teams import-text` for chats copied from the Teams window, and meeting
-  transcripts (`.vtt`/`.docx`) dropped into `raw/inbox/`.
-- **Also available:** Outlook's hidden Teams folder (`kbmail teams probe-outlook`), or your own app
-  registration if IT creates one.
+- **Power Automate flow:** a flow that you build once saves your recent chats as JSON in a
+  OneDrive folder every few hours. `kbmail teams import` (or `kbmail sync` with `sync.teams: true`)
+  imports what OneDrive syncs down.
+- **Pasted text:** `kbmail teams import-text` for chats copied from the Teams window, for example
+  the older history of a chat.
+- **Meeting transcripts** (`.vtt`/`.docx`) dropped into `raw/inbox/`.
 
-See [docs/teams.md](docs/teams.md) for how to pick a route and what to do if the test fails.
+See [docs/teams.md](docs/teams.md) for the step-by-step flow and its limits.
 
 ## More
 

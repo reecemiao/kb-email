@@ -194,6 +194,8 @@ def test_graph_route_without_client_id_points_to_alternatives(ws):
 def test_workspace_ships_the_powershell_script(ws):
     script = ws.path("scripts/teams-export.ps1").read_text(encoding="utf-8")
     assert "Connect-MgGraph" in script and "Chat.Read" in script and "-OutputType Json" in script
+    # lastUpdatedDateTime moves on renames and member changes only, so it must not skip chats.
+    assert "$chat.lastUpdatedDateTime" not in script
 
 
 def test_constrained_language_mode_is_explained(ws, monkeypatch):

@@ -265,7 +265,7 @@ access to the Entra ID portal is needed:
   `kbmail teams export` runs it and imports the result, with deltas. Run
   `.\scripts\teams-export.ps1 -Test` first to see whether your tenant allows it.
 - **Graph blocked, or mailbox on-premises:** a Power Automate flow that you build once saves your
-  recent chats as JSON in a OneDrive folder every hour, and `teams.via: folder` imports what
+  recent chats as JSON in a OneDrive folder every few hours, and `teams.via: folder` imports what
   OneDrive syncs down. For older history, IT can export your chats to a PST, which kbmail reads
   through Outlook.
 - **No API at all:** "Share to Outlook" for important threads (Exchange Online mailboxes only; they

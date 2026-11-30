@@ -14,7 +14,7 @@ Getting the messages out is the hard part, and it depends on what your tenant al
 | **D. Pasted text** (`kbmail teams import-text`) | nothing | any chat you copy from the Teams window | per chat |
 | **E. Meeting transcripts** (`.vtt` / `.docx` into `raw/inbox/`) | transcripts enabled for the meeting | what was said, by whom | per meeting |
 | F. Own app registration (`teams.via: graph`) | an Entra app that IT registers for you | same as A | needs IT |
-| **G. Power Automate flow → OneDrive folder** (`teams.via: folder`) | Power Automate with the Teams and OneDrive for Business connectors (standard, no premium licence) | new messages in chats you are in, every hour | build the flow once (15 min) |
+| **G. Power Automate flow → OneDrive folder** (`teams.via: folder`) | Power Automate with the Teams and OneDrive for Business connectors (standard, no premium licence) | new messages in chats you are in, every few hours | build the flow once (15 min) |
 | H. IT export (eDiscovery PST) | IT runs a content search on your chats and gives you a PST | history, as far back as retention keeps it | one request to IT |
 
 Start with the A test. If it fails, use B–E or G. These can be combined: for example A for chats, and
@@ -138,44 +138,47 @@ chats you are a member of, and the files stay in your own OneDrive.
 
 ### Build the flow (once)
 
-On https://make.powerautomate.com: **Create → Scheduled cloud flow**, repeat every **1 hour**. Add
+On https://make.powerautomate.com: **Create → Scheduled cloud flow**, repeat every **3 hours**. Add
 these actions in order. "Expression" means the *fx* box, typed exactly as shown:
 
 1. **Microsoft Teams → List chats.** For *Chat Types* and *Topic*, choose the options that
    include all chats.
-2. **Data Operation → Filter array.** *From*: the `value` output of List chats. In advanced mode,
-   enter:
-   ```
-   @greater(ticks(item()?['lastUpdatedDateTime']), ticks(addHours(utcNow(), -2)))
-   ```
-   This keeps only chats with activity in the last 2 hours, so idle chats cost nothing.
-3. **Apply to each** (in the new designer, **For each**) over the *Body* of Filter array. Inside
-   it, add:
+2. **Apply to each** (in the new designer, **For each**) over the `value` output of List chats.
+   Inside it, add:
    1. **Microsoft Teams → Get messages in a chat**
       - *Conversation ID*: expression `item()?['id']`
       - *Filter Query*: `lastModifiedDateTime gt ` followed by the expression
-        `formatDateTime(addHours(utcNow(), -2), 'yyyy-MM-ddTHH:mm:ssZ')`
+        `formatDateTime(addHours(utcNow(), -4), 'yyyy-MM-ddTHH:mm:ssZ')`
       - *Order By*: `lastModifiedDateTime desc`
       - *Top*: `50`
-   2. *(Recommended)* **Microsoft Teams → List chat or channel members** for this chat (thread
+   2. **Control → Condition**: expression `length(body('Get_messages_in_a_chat')?['value'])`
+      *is greater than* `0`. This skips chats with no new messages. Add the next two actions
+      under **True**:
+   3. *(Recommended)* **Microsoft Teams → List chat or channel members** for this chat (thread
       type: chat, chat: `item()?['id']`). It supplies e-mail addresses, so people inference links
       chat speakers to your mail contacts. Without it, kbmail matches speaker names to people
       already in your mail.
-   3. **OneDrive for Business → Create file**
+   4. **OneDrive for Business → Create file**
       - *Folder Path*: `/kb-teams`
       - *File Name*: expression `concat(formatDateTime(utcNow(), 'yyyyMMdd-HHmmss'), '-', guid(), '.json')`
-      - *File Content*: expression. With step 2:
+      - *File Content*: expression. With step 3:
         ```
         string(addProperty(addProperty(addProperty(json('{}'), 'chat', item()), 'messages', body('Get_messages_in_a_chat')?['value']), 'members', body('List_chat_or_channel_members')))
         ```
-        Without step 2:
+        Without step 3:
         ```
         string(addProperty(addProperty(json('{}'), 'chat', item()), 'messages', body('Get_messages_in_a_chat')?['value']))
         ```
         If you renamed an action, use its new name, with spaces as `_`.
 
-Save, then **Test → Manually**. Check that `/kb-teams` in OneDrive gets one `.json` file per chat
-you used in the last 2 hours.
+The flow asks every chat for new messages. A chat's `lastUpdatedDateTime` in List chats can't be
+used to skip quiet chats: it changes only when the chat is renamed or its members change, not
+when someone posts. Each run costs about two actions per chat. Power Automate limits actions per
+user per day, so with many chats keep the schedule at a few hours rather than every few minutes.
+
+Send a message in any chat, then **Save → Test → Manually**. `/kb-teams` in OneDrive should get one
+`.json` file per chat with messages in the last 4 hours. Open one: it holds `"chat"` (id, topic)
+and `"messages"`, each with `createdDateTime`, `from` and `body`.
 
 ### On the PC
 
@@ -192,15 +195,14 @@ sync:
 
 `kbmail teams export` (or `kbmail sync`) imports every file in the folder and moves it to
 `kb-teams/_imported/`, so each file is read once. Delete `_imported` whenever you like. The
-2-hour look-back on an hourly flow overlaps, and kbmail de-duplicates by message id.
+4-hour look-back on a 3-hourly flow overlaps by an hour, and kbmail de-duplicates by message id.
 
 ### Limits
 
 - **Starts from now.** The flow only picks up messages from the look-back window, at most 50 per
   chat per run. For older history use H, or D for a few chats.
-- **Busy chats:** if a chat gets more than 50 messages within the 2-hour window, the oldest are
-  missed. Run the flow every 15 minutes with a 30-minute look-back (`addMinutes(utcNow(), -30)`
-  in both places).
+- **Busy chats:** if a chat gets more than 50 messages within the 4-hour window, the oldest are
+  missed. Run the flow every hour with a 2-hour look-back (`-2` instead of `-4`).
 - **Gaps:** if the flow is turned off or its runs fail, the messages in between are not saved. A
   connection that needs a fresh sign-in is a common cause, and the flow's run history shows the
   failures. Run it once with a longer look-back, such as `addHours(utcNow(), -48)`, to catch up.

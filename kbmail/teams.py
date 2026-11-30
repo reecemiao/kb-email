@@ -226,12 +226,11 @@ def export_graph(ws: Workspace, days: int | None = None, log=print) -> dict:
     index = message_index(ws)
     n_msgs = n_records = 0
     for chat in _get_all(s, f"{GRAPH}/me/chats", {"$expand": "members", "$top": "50"}):
+        # Every chat is asked: lastUpdatedDateTime only changes on a rename or member change, not on
+        # new messages, so it can't tell which chats are quiet.
         cid = chat["id"]
-        last_upd = parse_dt(chat.get("lastUpdatedDateTime"))
         cstate = state["chats"].get(cid, {})
         since = default_since if days or not cstate.get("watermark") else parse_dt(cstate["watermark"])
-        if last_upd and last_upd <= since:
-            continue
         params = {
             "$top": "50",
             "$orderby": "lastModifiedDateTime desc",

@@ -97,9 +97,8 @@ $n = 0
 $total = 0
 foreach ($page in $chatPages) {
     foreach ($chat in ($page | ConvertFrom-Json).value) {
-        if ($chat.lastUpdatedDateTime -and ([datetime]$chat.lastUpdatedDateTime).ToUniversalTime() -le $since) {
-            continue
-        }
+        # Every chat is asked: a chat's lastUpdatedDateTime only changes on a rename or member change,
+        # not on new messages, so it can't tell which chats are quiet.
         $uri = "v1.0/chats/$($chat.id)/messages?`$top=50&`$orderby=lastModifiedDateTime desc" +
             "&`$filter=lastModifiedDateTime gt $sinceIso"
         $msgPages = Get-RawPages $uri

@@ -434,7 +434,11 @@ def cmd_teams(args):
     if args.action == "probe-outlook":
         teams.probe_outlook(ws)
     elif args.action == "import":
-        teams.import_graph_json(ws, args.paths or None)
+        try:
+            teams.import_graph_json(ws, args.paths or None)
+        except RuntimeError as e:
+            print(f"teams: {e}", file=sys.stderr)
+            return 1
     elif args.action == "import-text":
         if not args.paths:
             print("give the text file(s) you pasted the chat into", file=sys.stderr)
@@ -720,12 +724,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("path")
     s.set_defaults(func=cmd_draft_outlook)
 
-    s = sub.add_parser("teams", help="Teams chats: export (powershell/graph/outlook), import saved JSON or pasted text")
+    s = sub.add_parser("teams", help="Teams chats: export (see --via), import saved JSON or pasted text")
     s.add_argument("action", choices=["export", "import", "import-text", "probe-outlook"])
     s.add_argument(
         "paths", nargs="*", help="(import) JSON files/folders, default teams.import_dir; (import-text) text files"
     )
-    s.add_argument("--via", choices=["powershell", "graph", "outlook"], help="(export) route (default: teams.via)")
+    s.add_argument(
+        "--via", choices=["powershell", "graph", "outlook", "folder"], help="(export) route (default: teams.via)"
+    )
     s.add_argument("--title", help="(import-text) chat title (default: the file name)")
     s.add_argument("--days", type=int, help="look-back window (default: teams.days, or since last export)")
     s.set_defaults(func=cmd_teams)

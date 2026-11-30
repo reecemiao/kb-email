@@ -90,6 +90,55 @@ def test_import_graph_explorer_response_without_chat_metadata(ws, tmp_path):
     assert r["messages"] == 1 and saved.exists()  # files outside teams.import_dir are left in place
 
 
+def write_flow_file(folder, name, chat, messages, members=None):
+    """What the Power Automate flow in docs/teams.md writes: one file per active chat per run."""
+    folder.mkdir(parents=True, exist_ok=True)
+    data = {"chat": chat, "messages": messages}
+    if members is not None:
+        data["members"] = members
+    (folder / name).write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_power_automate_folder_route(ws, mailbox, tmp_path, monkeypatch):
+    import_eml(ws, [str(mailbox)], log=quiet)  # names -> addresses: Sarah Tanaka <sarah@contoso.com>, me = Taro
+    onedrive = tmp_path / "OneDrive - Contoso"
+    monkeypatch.setenv("KB_ONEDRIVE", str(onedrive))
+    ws.config["teams"]["import_dir"] = "$KB_ONEDRIVE/kb-teams"
+    folder = onedrive / "kb-teams"
+    # "List chats" items carry no chatType and no members; 1:1 chats have no topic either.
+    one_on_one = {"id": "19:dm@unq.gbl.spaces", "topic": None, "lastUpdatedDateTime": "2026-10-27T02:00:00Z"}
+    group = {"id": CHAT["id"], "topic": "Payment cut-over", "lastUpdatedDateTime": "2026-10-27T03:00:00Z"}
+    dm_id = one_on_one["id"]
+    dm = [
+        msg("d1", "2026-10-27T01:00:00Z", "u1", "Sarah Tanaka", "<p>Can you check the refund job?</p>", dm_id),
+        msg("d2", "2026-10-27T01:02:00Z", "u2", "Taro Yamada", "<p>On it</p>", dm_id),
+    ]
+    write_flow_file(folder, "20261027-020000-a.json", one_on_one, dm)
+    members = {"value": [{"displayName": "Hanako Sato", "email": "hanako@contoso.com", "userId": "u3"}]}
+    grp = [msg("g1", "2026-10-27T02:30:00Z", "u3", "Hanako Sato", "<p>Freeze moved to 11/15</p>", CHAT["id"])]
+    write_flow_file(folder, "20261027-030000-b.json", group, grp, members)
+
+    r = teams.export(ws, "folder", log=quiet)  # what `kbmail sync` runs with teams.via: folder
+    assert r == {"messages": 3, "records": 2, "chats": 2}
+    recs = {x["subject"]: x for x in message_index(ws).all() if x["source"] == "teams"}
+    assert set(recs) == {"Chat with Sarah Tanaka", "Payment cut-over"}  # me (Taro) left out of the title
+    assert recs["Chat with Sarah Tanaka"]["from"] == {"name": "Sarah Tanaka", "email": "sarah@contoso.com"}
+    assert recs["Payment cut-over"]["from"]["email"] == "hanako@contoso.com"  # from the flow's member list
+    assert "refund job" in read_message(ws, recs["Chat with Sarah Tanaka"])[1]
+    # Imported files move aside inside the OneDrive folder; the next run's overlap merges by message id.
+    assert not list(folder.glob("*.json")) and len(list((folder / "_imported").glob("*.json"))) == 2
+    write_flow_file(folder, "20261027-040000-c.json", one_on_one, dm)
+    teams.export(ws, "folder", log=quiet)
+    assert sum(1 for x in message_index(ws).all() if x["source"] == "teams") == 2
+    assert read_message(ws, recs["Chat with Sarah Tanaka"])[1].count("refund job") == 1
+
+
+def test_folder_route_without_the_folder_says_where_to_point_it(ws, tmp_path):
+    ws.config["teams"]["import_dir"] = str(tmp_path / "not-synced-yet")
+    with pytest.raises(RuntimeError, match="OneDrive folder"):
+        teams.export(ws, "folder")
+
+
 def test_parse_pasted_chat_formats():
     fb = datetime(2026, 10, 27, 12, 0).astimezone()
     bracket = (
@@ -195,4 +244,36 @@ def test_probe_finds_hidden_teams_folder_by_name(ws, monkeypatch):
     root.Folders = _Folders()
     lines.clear()
     assert teams.probe_outlook(ws, log=lines.append) is False
-    assert "import-text" in lines[-1]
+    assert "import-text" in lines[-1] and "teams.via: folder" in lines[-1]
+
+
+class _ListFolders:
+    """Folders that enumerate (PST folders do), and don't open by name."""
+
+    def __init__(self, *folders):
+        self.folders, self.Count = list(folders), len(folders)
+
+    def Item(self, key):
+        if isinstance(key, int):
+            return self.folders[key - 1]
+        raise KeyError(key)
+
+
+def test_teams_folder_found_inside_an_opened_pst(ws, monkeypatch):
+    """An eDiscovery PST from IT, opened in Outlook: the Teams folder sits under the PST's top folder."""
+    from kbmail import outlook
+
+    teams_folder = _Folder("TeamsMessagesData", _ListFolders(), items=7)
+    pst_root = _Folder("Teams export", _ListFolders(_Folder("Taro Yamada", _ListFolders(teams_folder))))
+    mailbox_root = _Folder("me", _ListFolders(_Folder("Inbox", _ListFolders())))
+    stores = [
+        type("Store", (), {"DisplayName": d, "GetRootFolder": lambda self, r=r: r})()
+        for d, r in [("me@corp", mailbox_root), ("Teams export", pst_root)]
+    ]
+    stores_obj = type("Stores", (), {"Count": 2, "Item": lambda self, i: stores[i - 1]})()
+    inbox = type("Inbox", (), {"Parent": mailbox_root})()
+    ns = type("NS", (), {"GetDefaultFolder": lambda self, n: inbox, "Stores": stores_obj})()
+    monkeypatch.setattr(outlook, "connect", lambda: ns)
+    lines = []
+    assert teams.probe_outlook(ws, log=lines.append) is True
+    assert any("7 item(s)" in x for x in lines)

@@ -16,8 +16,9 @@ user whenever a stage needs them (marked USER).
    user can use `kbmail import-eml <folder>` instead.
    Optional, Teams chats: ask the user to run `.\scripts\teams-export.ps1 -Test` (needs
    `Install-Module Microsoft.Graph.Authentication -Scope CurrentUser`). If it prints OK, run
-   `kbmail teams export`. If not, explain the no-API routes in docs/teams.md (Share to Outlook,
-   `kbmail teams import-text`, meeting transcripts into `raw/inbox/`).
+   `kbmail teams export`. If not (Graph blocked, or the mailbox is on-premises), explain the other
+   routes in docs/teams.md: the Power Automate flow into a OneDrive folder (`teams.via: folder`),
+   `kbmail teams import-text`, and meeting transcripts into `raw/inbox/`.
 3. Areas, if the user chose proposals: follow `/kb-areas` (USER picks the areas).
    Labeling: `kbmail label prepare`, then follow `/kb-label` for every batch, then `kbmail label import`.
 4. USER: ask the user to run `kbmail review` in a terminal (interactive; or `kbmail review export-csv`

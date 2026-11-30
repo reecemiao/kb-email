@@ -264,9 +264,13 @@ access to the Entra ID portal is needed:
   PowerShell app (`Install-Module Microsoft.Graph.Authentication -Scope CurrentUser`, no admin).
   `kbmail teams export` runs it and imports the result, with deltas. Run
   `.\scripts\teams-export.ps1 -Test` first to see whether your tenant allows it.
-- **No API at all:** "Share to Outlook" for important threads (they arrive as mail),
-  `kbmail teams import-text` for chats copied from the Teams window, and meeting transcripts
-  (`.vtt`/`.docx`) dropped into `raw/inbox/`.
+- **Graph blocked, or mailbox on-premises:** a Power Automate flow that you build once saves your
+  recent chats as JSON in a OneDrive folder every hour, and `teams.via: folder` imports what
+  OneDrive syncs down. For older history, IT can export your chats to a PST, which kbmail reads
+  through Outlook.
+- **No API at all:** "Share to Outlook" for important threads (Exchange Online mailboxes only; they
+  arrive as mail), `kbmail teams import-text` for chats copied from the Teams window, and meeting
+  transcripts (`.vtt`/`.docx`) dropped into `raw/inbox/`.
 - **Also available:** Outlook's hidden Teams folder (`kbmail teams probe-outlook`), or your own app
   registration if IT creates one.
 

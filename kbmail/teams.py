@@ -12,6 +12,10 @@ Routes (see docs/teams.md for which one fits your tenant):
 4. Outlook (experimental): Exchange keeps a compliance copy of Teams chats in a
    hidden mailbox folder ("TeamsMessagesData"). Some Outlook profiles expose it
    to COM, many don't. `kbmail teams probe-outlook` tells you whether yours does.
+   A PST that IT exports with eDiscovery works the same way once opened in Outlook.
+5. Folder (teams.via: folder): a Power Automate flow writes each active chat's
+   recent messages as JSON into a OneDrive folder; kbmail imports what OneDrive
+   syncs down. No Graph sign-in on the PC and no Exchange Online mailbox needed.
 
 Because chat-days become ordinary records (source: teams), labeling, rules,
 KB selection, people inference and the wiki all work on Teams unchanged.
@@ -98,23 +102,43 @@ def write_chat_day(
     return mid
 
 
-def ingest_graph_chat(ws: Workspace, index, chat: dict, messages: list[dict], origin: str, since=None):
-    """Graph chat + chatMessage objects -> chat-day records. Returns (messages, records, newest, title)."""
+def known_names(ws: Workspace) -> dict[str, str]:
+    """Display name (lower case) -> e-mail address, from people already seen in exported mail."""
+    known: dict[str, str] = {}
+    for rec in message_index(ws).all():
+        for p in [rec.get("from") or {}, *(rec.get("to") or []), *(rec.get("cc") or [])]:
+            if p.get("name") and p.get("email"):
+                known.setdefault(p["name"].strip().lower(), p["email"].lower())
+    return known
+
+
+def ingest_graph_chat(
+    ws: Workspace, index, chat: dict, messages: list[dict], origin: str, since=None, known: dict | None = None
+):
+    """Graph chat + chatMessage objects -> chat-day records. Returns (messages, records, newest, title).
+
+    `known` maps display names to e-mail addresses (see known_names); it fills in addresses
+    when the chat comes without its member list, as from the Power Automate connector.
+    """
+    known = known or {}
     members = [
         {"name": m.get("displayName", ""), "email": (m.get("email") or "").lower(), "uid": m.get("userId", "")}
         for m in chat.get("members") or []
+        if isinstance(m, dict)
     ]
+    for m in members:
+        m["email"] = m["email"] or known.get(m["name"].strip().lower(), "")
     by_uid = {m["uid"]: m for m in members if m["uid"]}
-    title = chat.get("topic") or "Chat with " + ", ".join(
-        m["name"] for m in members[:5] if m["email"] not in ws.me_emails
-    )
     days_map: dict[str, list[dict]] = {}
     newest = since
+    senders: dict[str, dict] = {}
     for m in messages:
         if m.get("messageType", "message") != "message" or m.get("deletedDateTime"):
             continue
         user = (m.get("from") or {}).get("user") or {}
-        who = by_uid.get(user.get("id"), {"name": user.get("displayName", "?"), "email": ""})
+        name = user.get("displayName") or "?"
+        who = by_uid.get(user.get("id")) or {"name": name, "email": known.get(name.strip().lower(), "")}
+        senders.setdefault(who["name"], who)
         text = html_to_text((m.get("body") or {}).get("content", ""))
         for a in m.get("attachments") or []:
             if a.get("name"):
@@ -130,7 +154,10 @@ def ingest_graph_chat(ws: Workspace, index, chat: dict, messages: list[dict], or
         )
         mod = parse_dt(m.get("lastModifiedDateTime") or m["createdDateTime"])
         newest = mod if newest is None else max(newest, mod)
-    plain = [{"name": m["name"], "email": m["email"]} for m in members]
+    # Without a member list (Power Automate's "List chats" has none), the people who spoke stand in.
+    plain = [{"name": m["name"], "email": m["email"]} for m in members or senders.values()]
+    others = [p["name"] for p in plain if p["email"] not in ws.me_emails and p["name"] != "?"]
+    title = chat.get("topic") or ("Chat with " + ", ".join(others[:5]) if others else "Teams chat")
     for day, msgs in days_map.items():
         write_chat_day(ws, index, chat["id"], title, chat.get("chatType", "chat"), plain, day, msgs, origin)
     return sum(len(v) for v in days_map.values()), len(days_map), newest, title
@@ -238,18 +265,41 @@ def _graph_objects(data, chat_id: str | None = None):
         elif "createdDateTime" in data and ("messageType" in data or "body" in data):
             yield "message", data, data.get("chatId") or chat_id
         else:
+            chat = data.get("chat")
+            if isinstance(chat, dict) and chat.get("id"):
+                # Power Automate flow file: {"chat": <List chats item>, "members": [...], "messages": [...]}.
+                # The connector's chat objects carry no chatType, so the wrapper key is what marks them.
+                members = data.get("members")
+                members = members.get("value") if isinstance(members, dict) else members
+                if isinstance(members, list) and not chat.get("members"):
+                    chat = {**chat, "members": members}
+                chat_id = chat["id"]
+                yield "chat", chat, chat_id
             chat_id = data.get("chatId", chat_id)
-            for key in ("value", "pages", "messages", "chats", "chat"):
+            for key in ("value", "pages", "messages", "chats"):
                 if key in data:
                     yield from _graph_objects(data[key], chat_id)
 
 
+def import_dir(ws: Workspace):
+    """teams.import_dir as a path: relative to the workspace, or absolute; ~ and %VAR% / $VAR expand."""
+    import os
+
+    raw = str(ws.cfg("teams.import_dir") or "data/teams-graph")
+    return ws.path(os.path.expanduser(os.path.expandvars(raw)))
+
+
 def import_graph_json(ws: Workspace, paths: list[str] | None = None, move: bool = True, log=print) -> dict:
-    """Import Teams chats saved as Graph JSON (scripts/teams-export.ps1, Graph Explorer, ...)."""
+    """Import Teams chats saved as Graph JSON (scripts/teams-export.ps1, a Power Automate flow, Graph Explorer)."""
     import shutil
     from pathlib import Path
 
-    folder = ws.path(ws.cfg("teams.import_dir", "data/teams-graph"))
+    folder = import_dir(ws)
+    if not paths and not folder.is_dir():
+        raise RuntimeError(
+            f"teams.import_dir {folder} does not exist. For the Power Automate route, point it at the "
+            "OneDrive folder the flow writes to (synced to this PC) - see docs/teams.md"
+        )
     files: list[Path] = []
     for p in [Path(x) for x in paths] if paths else [folder]:
         p = p if p.is_absolute() else ws.path(str(p)) if not p.exists() else p
@@ -268,10 +318,11 @@ def import_graph_json(ws: Workspace, paths: list[str] | None = None, move: bool 
             elif cid:
                 msgs.setdefault(cid, {})[obj["id"]] = obj
     index = message_index(ws)
+    known = known_names(ws) if msgs else {}
     n_msgs = n_records = 0
     for cid, by_id in msgs.items():
         chat = chats.get(cid) or {"id": cid, "chatType": "chat"}
-        got, recs, _, _ = ingest_graph_chat(ws, index, chat, list(by_id.values()), "graph-json")
+        got, recs, _, _ = ingest_graph_chat(ws, index, chat, list(by_id.values()), "graph-json", known=known)
         n_msgs += got
         n_records += recs
     index.save()
@@ -287,6 +338,8 @@ def import_graph_json(ws: Workspace, paths: list[str] | None = None, move: bool 
 
 
 def export(ws: Workspace, via: str, days: int | None = None, log=print) -> dict:
+    if via == "folder":  # a Power Automate flow (or anything else) drops Graph JSON into teams.import_dir
+        return import_graph_json(ws, log=log)
     if via == "outlook":
         return export_outlook(ws, days, log=log)
     if via == "graph":
@@ -313,7 +366,7 @@ def export_powershell(ws: Workspace, days: int | None = None, log=print) -> dict
         "-File",
         str(script),
         "-Out",
-        str(ws.path(ws.cfg("teams.import_dir", "data/teams-graph"))),
+        str(import_dir(ws)),
     ]
     if days:
         cmd += ["-Days", str(days)]
@@ -431,14 +484,8 @@ def import_text(ws: Workspace, paths: list[str], title: str | None = None, log=p
     """Import chats copied from the Teams window (one file per chat) as chat-day records."""
     from pathlib import Path
 
-    from kbmail.records import message_index as _mi
-
     # Map display names to e-mail addresses seen in mail, so people inference links them up.
-    known: dict[str, str] = {}
-    for rec in _mi(ws).all():
-        for p in [rec.get("from") or {}, *(rec.get("to") or []), *(rec.get("cc") or [])]:
-            if p.get("name") and p.get("email"):
-                known.setdefault(p["name"].strip().lower(), p["email"].lower())
+    known = known_names(ws)
     index = message_index(ws)
     n_msgs = n_records = 0
     for f in [Path(x) for x in paths]:
@@ -479,7 +526,8 @@ def import_text(ws: Workspace, paths: list[str], title: str | None = None, log=p
 TEAMS_FOLDER_NAMES = {"teamsmessagesdata", "team chat", "teamchat"}
 TEAMS_FOLDER_LOOKUP = ("TeamsMessagesData", "Team Chat", "TeamChat")
 NO_API_ROUTES = (
-    "Routes that need no API: Share to Outlook (the threads arrive as mail), "
+    "Routes that need no Graph sign-in on this PC: a Power Automate flow that saves chats into a OneDrive folder "
+    "(teams.via: folder), Share to Outlook (Exchange Online mailboxes only; the threads arrive as mail), "
     "`kbmail teams import-text <file>` for chats copied from the Teams window, and meeting transcripts "
     "(.vtt/.docx) dropped into raw/inbox/ -> `kbmail raw import`. See docs/teams.md."
 )
@@ -496,7 +544,9 @@ def _find_teams_folder(ns, log=print):
             f = _safe(lambda r=r, name=name: r.Folders.Item(name))
             if f is not None:
                 return f
-    stack = [(root, 0)]
+    # Walk every store, not only the mailbox: a PST exported by IT (eDiscovery) and opened in
+    # Outlook keeps the Teams folder one or two levels down.
+    stack = [(r, 0) for r in roots if r is not None]
     while stack:
         f, depth = stack.pop()
         name = (_safe(lambda: f.Name, "") or "").lower().replace(" ", "")

@@ -80,8 +80,8 @@ wiki:
   stale_below: 0.35
 
 teams:
-  via: powershell          # powershell (scripts/teams-export.ps1, no app registration) | graph | outlook
-  import_dir: data/teams-graph
+  via: powershell          # powershell (scripts/teams-export.ps1, no app registration) | graph | outlook | folder
+  import_dir: data/teams-graph   # folder route: the synced OneDrive folder, e.g. "%OneDriveCommercial%/kb-teams"
   tenant: organizations    # graph route only: your tenant id / domain
   client_id: ""            # graph route only: Entra app id with Chat.Read (needs IT) - see docs/teams.md
   days: 30

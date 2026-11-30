@@ -67,7 +67,8 @@ def eligible_threads(ws: Workspace) -> dict[str, dict]:
     labels = load_labels(ws)
     out = {}
     for tid, msgs in threads(ws).items():
-        msgs = [m for m in msgs if labels.get(m["id"], {}).get("source") != "noise"]  # empty meeting responses
+        # without empty meeting responses and cancellations
+        msgs = [m for m in msgs if labels.get(m["id"], {}).get("source") != "noise"]
         areas = _thread_areas(ws, msgs, labels)
         if areas:
             out[tid] = {"messages": msgs, "areas": areas}

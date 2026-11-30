@@ -51,7 +51,7 @@ def discover(ws: Workspace, max_threads: int | None = None, preview: int | None 
     """Write the digest Copilot proposes areas from: the threads the user took part in first, then the biggest.
 
     Threads already labeled into a configured area are left out, so a later run looks for what the
-    current areas miss. Mail labeled as noise (meeting responses without a comment) is left out too.
+    current areas miss. Mail labeled as noise (meeting responses and cancellations without a comment) is left out too.
     """
     max_threads = max_threads or ws.cfg("labeling.discover_threads", 150)
     preview = preview or ws.cfg("labeling.discover_preview_chars", 200)

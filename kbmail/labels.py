@@ -77,9 +77,9 @@ def set_label(
     }
 
 
-def mark_empty_responses(ws: Workspace, labels: dict, records: list[dict]) -> int:
-    """Label meeting responses without a comment `others` (exported before they were skipped)."""
-    from kbmail.noise import is_empty_response, is_meeting_response
+def mark_empty_notices(ws: Workspace, labels: dict, records: list[dict]) -> int:
+    """Label meeting responses and cancellations without a comment `others` (exported before they were skipped)."""
+    from kbmail.noise import is_empty_notice, notice_kind
 
     n = 0
     for rec in records:
@@ -89,8 +89,10 @@ def mark_empty_responses(ws: Workspace, labels: dict, records: list[dict]) -> in
             meta, body = read_message(ws, rec)  # message_class is in the file (older indexes lack it)
         except FileNotFoundError:
             continue
-        if is_meeting_response(meta) and is_empty_response(ws, meta, body):
-            set_label(labels, rec["id"], [OTHERS], "auto", NOISE, None, "meeting response without a comment")
+        if is_empty_notice(ws, meta, body):
+            set_label(
+                labels, rec["id"], [OTHERS], "auto", NOISE, None, f"meeting {notice_kind(meta)} without a comment"
+            )
             n += 1
     return n
 
@@ -172,10 +174,10 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
     state = ws.load_json(BATCHES, {"next": 1, "open": {}})
     in_open = {mid for b in state["open"].values() for mid in b["ids"]}
     pending = [r for r in message_index(ws).all() if r["id"] not in labels and r["id"] not in in_open]
-    if ws.cfg("outlook.skip_meeting_responses", True) and (n := mark_empty_responses(ws, labels, pending)):
+    if ws.cfg("outlook.skip_meeting_responses", True) and (n := mark_empty_notices(ws, labels, pending)):
         save_labels(ws, labels)
-        log(f"Labeled {n} meeting response(s) without a comment `{OTHERS}` (not sent to Copilot).")
-    # After the meeting responses: an "Accepted: ..." without a comment stays `others` (noise), not the thread's.
+        log(f"Labeled {n} meeting response(s)/cancellation(s) without a comment `{OTHERS}` (not sent to Copilot).")
+    # After the meeting notices: an "Accepted: ..." without a comment stays `others` (noise), not the thread's.
     if apply_thread_labels(ws, log=log)["labeled"]:
         labels = load_labels(ws)
     pending = [r for r in pending if r["id"] not in labels]

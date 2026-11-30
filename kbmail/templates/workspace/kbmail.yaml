@@ -30,7 +30,8 @@ outlook:
   save_attachments: true
   attachment_max_mb: 25
   overlap_hours: 24        # delta re-reads this much before the last watermark (de-duplicated)
-  skip_meeting_responses: true   # don't export Accepted/Declined/Tentative replies without a comment
+  skip_meeting_responses: true   # don't export Accepted/Declined/Tentative replies or Canceled: notices without a comment
+  strip_join_info: true          # drop Teams/Zoom/Webex join links, meeting ids, passcodes and dial-ins at export
   boilerplate_lines:             # whole lines that don't count as a comment (regex), e.g. classification labels
     - "(?i)(internal|public|confidential|restricted|highly restricted)"
 

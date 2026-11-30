@@ -107,21 +107,31 @@ README.md                   workspace guide, incl. version control (what is trac
 * HTML bodies are saved (`body.html`), so tables and inline images (`cid:`) survive conversion.
   Inline images are matched to attachments by Content-ID.
 * Calendar uses `IncludeRecurrences` + `Restrict` (required for recurring series), with a DASL fallback
-  and a Python range check. Teams join boilerplate is removed from agendas.
+  and a Python range check. Teams / Zoom / Webex join blocks are removed from agendas (see below).
 * Defaults: Inbox + Sent Items, no subfolders. `--include-subfolders`, `--all-folders` (every mail
   folder in the default store except Deleted/Junk/Outbox/Drafts/Sync Issues), `--folder` (repeatable;
   `inbox`, `sent`, `Inbox/Sub/Folder`, or `\\Store Name\Folder`), `outlook.extra_folders` for archives.
 * Meeting responses (`IPM.Schedule.Meeting.Resp.*`, "X forwarded your meeting", subjects such as
   `Accepted:` or `已接受:` / `已拒绝:` / `暂定:`; in `.eml` files a
-  `text/calendar` part with `METHOD:REPLY`) are not exported when they carry no comment. Not a
-  comment: the copied invitation (`-----Original Appointment-----` / `-----原始约会-----`), lines matching
-  `outlook.boilerplate_lines` (classification labels such as `INTERNAL`), and a bare "Thanks" / "OK" /
-  "Noted". A response with a real comment ("Declined - on leave, please send the notes")
-  is exported like any mail. Who accepted or declined is kept in the calendar export: each attendee
-  has a `response` (accepted / declined / tentative / organizer) for meetings you organize.
-  Responses exported earlier are labeled `others` (source `noise`) by `kbmail label prepare`
-  instead of going to Copilot, and they are left out of KB threads. Turn it off with
-  `outlook.skip_meeting_responses: false`.
+  `text/calendar` part with `METHOD:REPLY`) and cancellations (`IPM.Schedule.Meeting.Canceled`,
+  `Canceled:` / `Cancelled:` / `已取消:`; in `.eml` files `METHOD:CANCEL`) are not exported when they
+  carry no comment. Not a comment: the copied invitation (`-----Original Appointment-----` /
+  `-----原始约会-----`), the meeting's join block, lines matching `outlook.boilerplate_lines`
+  (classification labels such as `INTERNAL`), and a bare "Thanks" / "OK" / "Noted". A response or
+  cancellation with a real comment ("Declined - on leave, please send the notes", "Moving to next
+  week") is exported like any mail. Who accepted or declined is kept in the calendar export: each
+  attendee has a `response` (accepted / declined / tentative / organizer) for meetings you organize.
+  Responses and cancellations exported earlier are labeled `others` (source `noise`) by
+  `kbmail label prepare` instead of going to Copilot, and they are left out of KB threads. Turn it
+  off with `outlook.skip_meeting_responses: false`. Invitations are always exported: their subject,
+  people and date say what the meeting is about even when the body is only a join block.
+* Join blocks (Teams, Zoom, Webex, Google Meet: join links, meeting ids, passcodes, dial-in numbers)
+  are removed from the mail and calendar text at export. A link someone pasted into a sentence is
+  not a block and stays. The calendar keeps an `[online meeting join info removed]` line and
+  `is_online`, and a meeting link in Location becomes the platform's name (`Zoom`). `body.html` is
+  saved as Outlook has it; `kb convert` removes the block again after converting it. Turn it off
+  with `outlook.strip_join_info: false`. Mail exported before is cleaned when it is rendered for
+  Copilot, `review` and `raw/`.
 
 ## Labeling and rules
 
@@ -149,7 +159,9 @@ batches, `kbmail review`, and the converted thread (so into `raw/`). It removes:
   keeping the closing and the name;
 - paragraphs that are legal disclaimers, "this email originated from outside the organization"
   banners, "consider the environment before printing", and anything matching `cleanup.extra_patterns`;
-- Teams / Zoom / Webex / Google Meet join blocks (join links, meeting ids, passcodes, dial-in numbers);
+- Teams / Zoom / Webex / Google Meet join blocks (join links, meeting ids, passcodes, dial-in numbers),
+  including company templates that start with "Host:" / "Meeting ID:" fields rather than a "Join"
+  line, in Outlook's text form and in Markdown tables converted from `body.html`;
 - whole lines matching `outlook.boilerplate_lines` (classification labels).
 
 Each part between quoted-history markers is cleaned on its own. It errs on the side of keeping

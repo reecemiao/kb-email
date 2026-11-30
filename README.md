@@ -222,6 +222,10 @@ the wiki with citations and can file good answers back into it.
 * Signatures, legal disclaimers, "external sender" banners and Teams/Zoom join blocks are removed
   before mail text reaches Copilot or `raw/` (`cleanup.boilerplate`; add your own with
   `cleanup.extra_patterns`).
+* Teams/Zoom/Webex join blocks (links, meeting ids, passcodes, dial-ins) are already dropped at
+  export (`outlook.strip_join_info`). Meeting responses and cancellations without a comment
+  ("Accepted: ...", "Canceled: ..." with an empty body) are not exported at all
+  (`outlook.skip_meeting_responses`).
 * **(b) rule refresh:** `state/runs.json` records each `rules commit` (time, confirmed-label count,
   coverage, accuracy). A refresh is due after `rules.refresh_every_days` or
   `rules.refresh_after_new_confirmed` new confirmations. `kbmail rules prepare` hands Copilot the

@@ -6,10 +6,10 @@ from datetime import datetime, timedelta
 from kbmail import kb
 from kbmail.importers import import_eml
 from kbmail.labels import THREAD, load_labels, prepare_batches, save_labels, set_label
-from kbmail.noise import strip_boilerplate
-from kbmail.records import message_index
+from kbmail.noise import strip_boilerplate, strip_join_blocks, strip_meeting_links
+from kbmail.records import message_index, read_message
 from kbmail.textutil import dump_frontmatter, parse_frontmatter
-from tests.conftest import make_eml
+from tests.conftest import CORP_ZOOM_BLOCK, CORP_ZOOM_MARKDOWN, make_eml
 
 quiet = lambda *a, **k: None
 CLASSIFICATION = ["(?i)(internal|public|confidential|restricted|highly restricted)"]
@@ -53,6 +53,58 @@ def test_disclaimers_banners_join_blocks_and_classification_lines():
     )
     assert strip_boilerplate(text, boilerplate_lines=CLASSIFICATION) == "Agenda below.\n\nAfter the call we decide."
     assert strip_boilerplate("Plan A.\n\nSent from my iPhone", ["(?i)^sent from my"]) == "Plan A."
+
+
+def test_company_zoom_template_is_dropped_in_text_and_markdown_form():
+    text = "Agenda: walk through the frame changes.\n\n" + CORP_ZOOM_BLOCK + "\nPlease bring the diagrams."
+    out = "Agenda: walk through the frame changes.\n\nPlease bring the diagrams."
+    assert strip_join_blocks(text) == out
+    assert strip_join_blocks(text.replace("\n", "\r\n")) == out.replace("\n", "\r\n")  # Outlook's Item.Body
+    assert strip_join_blocks(CORP_ZOOM_BLOCK).strip() == ""
+    assert strip_join_blocks("Agenda.\n" + CORP_ZOOM_BLOCK, "[join info removed]") == "Agenda.\n[join info removed]\n"
+    md = "Agenda.\n\n" + CORP_ZOOM_MARKDOWN + "\n\nPlease bring the diagrams."
+    assert strip_boilerplate(md) == "Agenda.\n\nPlease bring the diagrams."
+
+
+def test_standard_zoom_and_newer_teams_invites_are_dropped():
+    zoom = (
+        "Quick sync on the cut-over.\n\nTaro Yamada is inviting you to a scheduled Zoom meeting.\n\n"
+        "Join Zoom Meeting\nhttps://contoso.zoom.us/j/12345678901?pwd=abc\n\nMeeting ID: 123 4567 8901\n"
+        "Passcode: 123456\n\n---\n\nOne tap mobile\n+15555550100,,12345678901#,,,,*123456# US\n\n---\n\n"
+        "Dial by your location\n• +1 555 555 0100 US\n\nFind your local number: https://contoso.zoom.us/u/abc\n\n"
+        "---\n\nJoin by SIP\n• 12345678901@zoomcrc.com\n\nJoin by H.323\n• 192.0.2.11 (US West)\n"
+        "Meeting ID: 123 4567 8901\nPasscode: 123456\n"
+    )
+    assert strip_join_blocks(zoom).strip() == "Quick sync on the cut-over."
+    rule = "_" * 80
+    teams = (
+        f"Decide the rollout date.\n{rule}\nMicrosoft Teams meeting\n"
+        "Join: https://teams.microsoft.com/l/meetup-join/19%3ameeting_x\nMeeting ID: 123 456 789 012\n"
+        f"Passcode: abc123\n{'_' * 32}\nNeed help? | System reference\nDial in by phone\n"
+        "+1 555-555-0100,,123456789# United States\nFind a local number\nPhone conference ID: 123 456 789#\n"
+        "Join on a video conferencing device\nTenant key: teams@vc.contoso.com\nVideo ID: 123 456 789 0\n"
+        f"More info\nFor organizers: Meeting options | Reset dial-in PIN\n{rule}\n\nAfter the call we decide."
+    )
+    assert strip_join_blocks(teams) == "Decide the rollout date.\n\nAfter the call we decide."
+
+
+def test_meeting_links_in_a_location_become_the_platform_name():
+    assert strip_meeting_links("https://contoso.zoom.us/j/12345678901?pwd=AbCd") == "Zoom"
+    assert strip_meeting_links("Room 5; https://teams.microsoft.com/l/meetup-join/19%3a") == "Room 5; Microsoft Teams"
+    assert (
+        strip_meeting_links("Room 5 / https://contoso.example.com/agenda")
+        == "Room 5 / https://contoso.example.com/agenda"
+    )
+
+
+def test_lines_that_only_look_like_join_fields_stay():
+    for text in (
+        "Host: Contoso Bank\nVenue: Hall 2\nPlease register by Friday.",
+        "Password: sent separately by SMS.\nThe server is ready.",
+        "Join us for the team lunch on Friday.",
+        "Meeting notes:\nHost the demo in room 2.",
+    ):
+        assert strip_join_blocks(text) == text
 
 
 def test_quoted_messages_are_cleaned_on_their_own_and_markers_kept():
@@ -369,3 +421,23 @@ def test_empty_meeting_response_in_a_labeled_thread_stays_noise(ws, tmp_path, mo
     prepare_batches(ws, log=quiet)
     lab = load_labels(ws)[by["Accepted: Plan review"]["id"]]
     assert lab["labels"] == ["others"] and lab["source"] == "noise"
+
+
+def test_eml_cancellation_without_a_note_is_not_imported(ws, tmp_path):
+    d = tmp_path / "eml"
+    d.mkdir()
+    ics = b"BEGIN:VCALENDAR\r\nMETHOD:CANCEL\r\nBEGIN:VEVENT\r\nSUMMARY:Catchup\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    for name, body in (("1.eml", CORP_ZOOM_BLOCK), ("2.eml", "Moving to next week.\n\n" + CORP_ZOOM_BLOCK)):
+        make_eml(
+            d / name,
+            subject="Catchup on status",  # no "Canceled:" prefix: the calendar part says so
+            frm="Taro <taro@contoso.com>",
+            to=["sarah@contoso.com"],
+            body=body,
+            attachments=[("invite.ics", ics, "text", "calendar")],
+        )
+    assert import_eml(ws, [str(d)], log=quiet) == 1
+    (rec,) = message_index(ws).all()
+    meta, body = read_message(ws, rec)
+    assert meta["message_class"] == "IPM.Schedule.Meeting.Canceled"
+    assert "Moving to next week." in body and "zoom" not in body.lower() and "424242" not in body

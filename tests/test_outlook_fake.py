@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from kbmail import outlook
 from kbmail.records import calendar_index, message_index, read_message
+from tests.conftest import CORP_ZOOM_BLOCK
 
 quiet = lambda *a, **k: None
 
@@ -268,7 +269,7 @@ def test_meeting_responses_without_comment_are_skipped(ws, monkeypatch):
     )
     monkeypatch.setattr(outlook, "connect", lambda: ns)
     s = outlook.export_mail(ws, days=30, log=quiet)
-    assert s["exported"] == 1 and s["skipped_responses"] == 2
+    assert s["exported"] == 1 and s["skipped_notices"] == 2
     (rec,) = message_index(ws).all()
     assert rec["subject"] == "Declined: Weekly"  # it has a comment: kept
     outlook.export_calendar(ws, days=30, log=quiet)
@@ -287,3 +288,55 @@ def test_meeting_responses_without_comment_are_skipped(ws, monkeypatch):
     assert len(noise) == 2 and all(labels[m]["labels"] == ["others"] for m in noise)
     batch = ws.path("work/labeling/batch_001.md").read_text(encoding="utf-8")
     assert "Declined: Weekly" in batch and "Accepted: Weekly" not in batch
+
+
+def test_cancellations_without_a_note_are_skipped_and_join_info_is_not_exported(ws, monkeypatch):
+    now, zoom = _now(), CORP_ZOOM_BLOCK.replace("\n", "\r\n")
+    me, sarah = ("Taro", "taro@contoso.com"), [("Sarah", "sarah@contoso.com")]
+    cancel = Mail("Canceled: Catchup on status", now - timedelta(hours=3), me, sarah, zoom, "<x1@x>", conv="c1")
+    moved = Mail(
+        "Canceled: Design review", now - timedelta(hours=2), me, sarah, "Moving to next week.\r\n\r\n" + zoom, "<x2@x>"
+    )
+    for item in (cancel, moved):
+        item.Class, item.MessageClass = 54, "IPM.Schedule.Meeting.Canceled"
+    invite = Mail(
+        "Frame update", now - timedelta(hours=1), me, sarah, "Agenda: frame changes.\r\n\r\n" + zoom, "<x3@x>"
+    )
+    invite.Class, invite.MessageClass = 53, "IPM.Schedule.Meeting.Request"
+    appt = Appt("Frame update", now + timedelta(days=1), sarah)
+    appt.Body = "Agenda: frame changes.\r\n\r\n" + zoom
+    appt.Location = "https://contoso.zoom.us/j/12345678901?pwd=AbCdEfGh12345"
+    ns = NS(
+        Folder("Inbox", Items([])),
+        Folder("Sent Items", Items([cancel, moved, invite])),
+        Folder("Calendar", Items([appt])),
+    )
+    monkeypatch.setattr(outlook, "connect", lambda: ns)
+
+    s = outlook.export_mail(ws, days=30, log=quiet)
+    assert s["exported"] == 2 and s["skipped_notices"] == 1
+    bodies = {r["subject"]: read_message(ws, r)[1] for r in message_index(ws).all()}
+    assert set(bodies) == {"Canceled: Design review", "Frame update"}  # a note, or an invitation: kept
+    assert "Moving to next week." in bodies["Canceled: Design review"]
+    assert "Agenda: frame changes." in bodies["Frame update"]
+    assert not any("zoom" in b.lower() or "424242" in b for b in bodies.values())
+    outlook.export_calendar(ws, days=30, log=quiet)
+    ev = calendar_index(ws).all()[0]
+    assert ev["location"] == "Zoom"
+    body = ws.path(ev["path"]).read_text(encoding="utf-8")
+    assert "is_online: true" in body and "Agenda: frame changes." in body and "join info removed" in body
+    assert "424242" not in body and "pwd=" not in body
+
+    # Exported by an earlier version: the empty cancellation is labeled `others` instead of going to Copilot,
+    # and the join block stays out of the batch.
+    ws.config["outlook"].update(skip_meeting_responses=False, strip_join_info=False)
+    assert outlook.export_mail(ws, days=30, force=True, log=quiet)["exported"] == 3
+    ws.config["outlook"].update(skip_meeting_responses=True, strip_join_info=True)
+    from kbmail.labels import load_labels, prepare_batches
+
+    prepare_batches(ws, log=quiet)
+    noise = {m: v for m, v in load_labels(ws).items() if v["source"] == "noise"}
+    assert [v["reason"] for v in noise.values()] == ["meeting cancellation without a comment"]
+    batch = ws.path("work/labeling/batch_001.md").read_text(encoding="utf-8")
+    assert "Catchup on status" not in batch and "Design review" in batch and "Frame update" in batch
+    assert "zoom" not in batch.lower() and "424242" not in batch

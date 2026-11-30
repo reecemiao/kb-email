@@ -1,15 +1,17 @@
-"""Text that carries no content: meeting responses without a comment, and boilerplate in messages.
+"""Text that carries no content: meeting notices without a comment, and boilerplate in messages.
 
-"Accepted: Weekly sync" with an empty body (or only a classification line such as INTERNAL)
-adds nothing to labeling, rules or the knowledge base. Who attends is in the calendar export
-(each attendee's `response`). A response with a comment ("Declined - on leave, please send the
-notes") is kept like any other mail.
+"Accepted: Weekly sync" or "Canceled: Weekly sync" with an empty body (or only a classification line
+such as INTERNAL, or only the meeting's join block) adds nothing to labeling, rules or the knowledge
+base. Who attends is in the calendar export (each attendee's `response`), and a cancelled meeting is
+simply missing from it. A notice with a comment ("Declined - on leave, please send the notes",
+"Canceled - moving to next week") is kept like any other mail.
 
 `strip_boilerplate()` removes what repeats in every mail without saying anything: signature blocks
 after a sign-off, legal disclaimers and "external sender" banners, Teams/Zoom/Webex join
 instructions, and classification lines. It runs before text goes to Copilot (labeling and
 selection batches) and into `raw/`, so neither Copilot's context nor the knowledge base pays for it.
-It is deliberately conservative: when in doubt, text stays.
+It is deliberately conservative: when in doubt, text stays. `strip_join_blocks()` (join blocks
+only) also runs at export, so the exported mail and calendar text carry no join links or passcodes.
 """
 
 from __future__ import annotations
@@ -20,10 +22,17 @@ from functools import lru_cache
 
 from kbmail.workspace import Workspace
 
-# Outlook: IPM.Schedule.Meeting.Resp.Pos / .Neg / .Tent, and "X forwarded your meeting" notifications.
-RESPONSE_CLASSES = ("ipm.schedule.meeting.resp", "ipm.schedule.meeting.notification.forward")
-RESPONSE_SUBJECT_RE = re.compile(
-    r"^\s*(accepted|declined|tentative|tentatively accepted|已接受|已拒绝|暂定|暂时接受)\s*[:\uff1a]",
+# Outlook message classes of meeting mail that is not an invitation: IPM.Schedule.Meeting.Resp.Pos /
+# .Neg / .Tent, IPM.Schedule.Meeting.Canceled, and "X forwarded your meeting" notifications.
+NOTICE_CLASSES = {
+    "ipm.schedule.meeting.resp": "response",
+    "ipm.schedule.meeting.canceled": "cancellation",
+    "ipm.schedule.meeting.notification.forward": "forward notification",
+}
+# Without a message class (.eml without a calendar part): the subject prefix.
+NOTICE_SUBJECT_RE = re.compile(
+    r"^\s*(?:(accepted|declined|tentative|tentatively accepted|已接受|已拒绝|暂定|暂时接受)"
+    r"|(cancel+ed(?: event)?|已取消))\s*[:\uff1a]",
     re.I,
 )
 # Text a response may carry that is not a comment: the copied invitation, join links, sign-offs.
@@ -52,29 +61,37 @@ _COURTESY = {
 }
 
 
-def is_meeting_response(meta: dict) -> bool:
+def notice_kind(meta: dict) -> str | None:
+    """What kind of meeting mail this is when it is not an invitation: response, cancellation, forward notification."""
     cls = (meta.get("message_class") or "").lower()
     if cls:
-        return cls.startswith(RESPONSE_CLASSES)
-    return bool(RESPONSE_SUBJECT_RE.match(meta.get("subject") or ""))
+        return next((kind for prefix, kind in NOTICE_CLASSES.items() if cls.startswith(prefix)), None)
+    m = NOTICE_SUBJECT_RE.match(meta.get("subject") or "")
+    return None if not m else "response" if m.group(1) else "cancellation"
 
 
-def response_comment(ws: Workspace, body: str) -> str:
-    """What the person wrote in a meeting response, without the copied invite and boilerplate lines."""
+def is_meeting_notice(meta: dict) -> bool:
+    return notice_kind(meta) is not None
+
+
+def notice_comment(ws: Workspace, body: str) -> str:
+    """What the person wrote in a meeting notice, without the copied invite, join block and boilerplate lines."""
     from kbmail.history import split
 
-    m = _INVITE_RE.search(body or "")
-    own, _ = split(body[: m.start()] if m else body or "")
+    body = strip_join_blocks(body or "")
+    m = _INVITE_RE.search(body)
+    own, _ = split(body[: m.start()] if m else body)
     patterns = [re.compile(p, re.I) for p in ws.cfg("outlook.boilerplate_lines", []) or []]
     lines = [ln for ln in own.splitlines() if not any(p.fullmatch(ln.strip()) for p in patterns)]
     return "\n".join(lines).strip()
 
 
-def is_empty_response(ws: Workspace, meta: dict, body: str) -> bool:
-    """A meeting response (accept/decline/tentative) with nothing written in it."""
-    if not is_meeting_response(meta):
+def is_empty_notice(ws: Workspace, meta: dict, body: str) -> bool:
+    """A meeting response (accept/decline/tentative), cancellation or forward notification with nothing written
+    in it."""
+    if not is_meeting_notice(meta):
         return False
-    note = _norm(response_comment(ws, body))
+    note = _norm(notice_comment(ws, body))
     return not note or note in _COURTESY
 
 
@@ -113,16 +130,35 @@ _DISCLAIMER_RES = [
 ]
 _JOIN_START_RE = re.compile(
     r"^(microsoft teams (meeting|need help\?)|join (the |this |zoom |webex |microsoft teams )?meeting( now)?"
-    r"|join on your computer|click here to join the meeting|join with google meet|join zoom meeting)\b",
+    r"|join on your computer|click here to join the meeting|join with google meet|join zoom meeting"
+    r"|.{1,80} is inviting you to a scheduled zoom meeting|when it.s time, join|one tap mobile"
+    r"|dial by your location)\b",
+    re.I,
+)
+# Field labels in a join block ("Host:", "Meeting ID: 123 4567 8901", "Join via"). A block may start with one
+# when a meeting link or id follows (a Zoom template that starts "Host:" / "Taro Yamada" / "Meeting ID:"), and the
+# line after a bare label is its value.
+_JOIN_LABEL = (
+    r"(host|join( now| via)?|meeting (id|number|password)|webinar id|(phone )?conference id|passcode|password"
+    r"|access code|dial[- ]in( number)?|tenant key|video id)\b\s*(\([^)]*\))?"
+)
+_JOIN_LABEL_RE = re.compile(rf"^{_JOIN_LABEL}\s*([:\uff1a].*)?$", re.I)
+_BARE_LABEL_RE = re.compile(rf"^{_JOIN_LABEL}\s*[:\uff1a]?$", re.I)
+_MEETING_RE = re.compile(
+    r"zoom(gov)?\.(us|com)/(j|w|s|my)/|zoomcrc\.com|teams\.microsoft\.com/(l/)?meet|teams\.live\.com/meet"
+    r"|webex\.com/|meet\.google\.com/|\b(meeting|conference) id\b",
     re.I,
 )
 _JOINISH_RE = re.compile(
     r"meeting id|passcode|password|dial|tap mobile|join|teams|zoom|webex|meet\.google|learn more|meeting options"
-    r"|help|conference id|local number|reset pin|organi[sz]er|download|privacy|phone|audio|video conferencing"
-    r"|room|sip|h\.323|https?://|^\+?[\d\s()\-,#*.]{7,}|^or call in|^find a local",
+    r"|help|conference id|local number|reset pin|organi[sz]er|download|privacy|phone|audio|video conferenc|video id"
+    r"|room|sip|h\.323|https?://|tel:|mailto:|laptop|mobile|\bvdi\b|touch panel|attendees only|^more info$"
+    r"|^\+?[\d\s()\-,#*.]{7,}|^or call in|^find a local",
     re.I,
 )
 _RULE_RE = re.compile(r"^[\s\\*]*(\\?_){10,}[\s\\*]*$")  # a line of underscores (Outlook/Teams invite frame)
+_FILLER_RE = re.compile(r"^([-=:_\s]{3,}|o)?$")  # empty, a table or section separator, a lone "o" bullet
+_PIPES_BULLETS_RE = re.compile(r"[|•·▪●◦]+")  # Markdown table pipes, • · ▪ ● ◦
 _LINK_RE = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
 
 
@@ -133,25 +169,66 @@ def _plain(line: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
-def _drop_join_blocks(lines: list[str]) -> list[str]:
+def _jl(line: str) -> str:
+    """_plain() without table pipes and bullet characters: Outlook text and markitdown tables read alike."""
+    return re.sub(r"\s+", " ", _PIPES_BULLETS_RE.sub(" ", _plain(line))).strip()
+
+
+def _is_frame(line: str) -> bool:
+    return bool(_RULE_RE.match(line) or ("|" in line and _FILLER_RE.match(_jl(line))))
+
+
+def _join_start(lines: list[str], i: int) -> bool:
+    t = _jl(lines[i]).strip("_ ")
+    if _JOIN_START_RE.match(t):
+        return True
+    if not _JOIN_LABEL_RE.match(t):
+        return False
+    ahead = [x for x in map(_jl, lines[i : i + 30]) if x][:6]
+    return any(_MEETING_RE.search(x) for x in ahead)
+
+
+def _in_join_block(t: str, prev: str) -> bool:
+    """Whether a line (`t`, from _jl()) belongs to a join block whose last non-empty line was `prev`."""
+    return bool(
+        _FILLER_RE.match(t)
+        or _JOINISH_RE.search(t)
+        or _JOIN_LABEL_RE.match(t)
+        or (_BARE_LABEL_RE.match(prev) and len(t) <= 60)  # "Host:" / "Taro Yamada", "Passcode:" / "123456"
+    )
+
+
+def _drop_join_blocks(lines: list[str], marker: str = "") -> list[str]:
     out: list[str] = []
     i = 0
     while i < len(lines):
-        if not _JOIN_START_RE.match(_plain(lines[i]).strip("_ ")):
+        if not _join_start(lines, i):
             out.append(lines[i])
             i += 1
             continue
-        if out and _RULE_RE.match(out[-1]):
-            out.pop()  # the frame line above the invite
-        j, n = i + 1, 0
-        while j < len(lines) and n < 40:
-            t = _plain(lines[j])
+        while out and _is_frame(out[-1]):
+            out.pop()  # the frame above the invite: a line of underscores, an empty table header row
+        j, n, prev = i + 1, 0, _jl(lines[i])
+        while j < len(lines) and n < 80:
+            t = _jl(lines[j])
             if _RULE_RE.match(lines[j]):
-                j += 1  # closing frame line
+                # A closing frame, unless more join text follows (newer Teams invites have a rule inside).
+                nxt = next((x for x in map(_jl, lines[j + 1 : j + 30]) if not _FILLER_RE.match(x)), "")
+                if not nxt or not _in_join_block(nxt, ""):
+                    j += 1
+                    break
+            elif not _in_join_block(t, prev):
                 break
-            if t and not _JOINISH_RE.search(t):
-                break
-            j, n = j + 1, n + 1
+            if t:
+                prev, n = t, n + 1
+            j += 1
+        k = j
+        while k > i + 1 and not lines[k - 1].strip():
+            k -= 1  # blank lines at the end of the block
+        if marker:
+            out.append(marker)
+        if out and out[-1].strip():
+            j = k  # keep them to separate the text above from the text below
         i = j
     return out
 
@@ -238,10 +315,25 @@ def strip_boilerplate(text: str, extra_patterns=(), boilerplate_lines=()) -> str
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
-def strip_join_blocks(text: str) -> str:
-    """Only the meeting-join blocks. Safe on a whole body before History.split(): their underscore
-    frame lines would otherwise be read as the start of quoted mail."""
-    return "\n".join(_drop_join_blocks(text.split("\n"))) if text else text
+def strip_join_blocks(text: str, marker: str = "") -> str:
+    """Only the meeting-join blocks, each replaced by `marker` when one is given. Safe on a whole body
+    before History.split(): their underscore frame lines would otherwise be read as the start of quoted mail."""
+    return "\n".join(_drop_join_blocks(text.split("\n"), marker)) if text else text
+
+
+_MEETING_URL_RE = re.compile(
+    r"https?://[^\s<>\"]*?(zoom(gov)?\.(us|com)|teams\.microsoft\.com|teams\.live\.com|webex\.com|meet\.google\.com)"
+    r"[^\s<>\";]*",
+    re.I,
+)
+_PLATFORMS = (("zoom", "Zoom"), ("teams", "Microsoft Teams"), ("webex", "Webex"), ("meet.google", "Google Meet"))
+
+
+def strip_meeting_links(text: str) -> str:
+    """Meeting links (with their passcodes) replaced by the platform's name, e.g. for a calendar Location."""
+    return _MEETING_URL_RE.sub(
+        lambda m: next(name for key, name in _PLATFORMS if key in m.group(1).lower()), text or ""
+    )
 
 
 def clean(ws: Workspace, text: str) -> str:
@@ -254,7 +346,12 @@ def clean(ws: Workspace, text: str) -> str:
 
 
 def render_clean(ws: Workspace, hist, rec: dict, body: str, **kw) -> str:
-    """History.render() of a message without boilerplate: what Copilot and raw/ get to see."""
-    if not ws.cfg("cleanup.boilerplate", True):
-        return hist.render(rec, body, **kw)
-    return clean(ws, hist.render(rec, strip_join_blocks(body), **kw))
+    """History.render() of a message without boilerplate: what Copilot and raw/ get to see.
+
+    Join blocks go with `outlook.strip_join_info` too: mail exported before it was on, and body.html
+    (which `kb convert` reads), still have them."""
+    boilerplate = ws.cfg("cleanup.boilerplate", True)
+    if boilerplate or ws.cfg("outlook.strip_join_info", True):
+        body = strip_join_blocks(body)
+    text = hist.render(rec, body, **kw)
+    return clean(ws, text) if boilerplate else text

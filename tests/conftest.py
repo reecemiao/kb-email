@@ -43,6 +43,54 @@ SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100">
 <line x1="90" y1="30" x2="200" y2="30"/></svg>"""
 
 
+# A company Zoom template as Outlook's Item.Body renders it: label and value on separate lines, links as
+# "text <url>", bullets on their own line, dial-in links per country.
+CORP_ZOOM_BLOCK = """Host:
+Taro Yamada
+Meeting ID:
+123 4567 8901
+Join Now <https://contoso.zoom.us/j/12345678901?pwd=AbCdEfGh12345>
+Passcode:
+424242
+Join via
+Laptop / Mobile / Contoso Virtual Connect (VDI)
+•
+Click Join Now followed by Allow to open Zoom
+Detailed instructions <https://contoso.service-now.com/sp?id=kb_article&sys_id=0123456789abcdef> (for internal use)
+Video Conference (VC) Unit
+•
+Tap Join Zoom on the touch panel.
+•
+Where there is not a Join Zoom option, dial zoom@zoomcrc.com <mailto:zoom@zoomcrc.com> , then enter the meeting ID \
+and passcode.
+Detailed instructions <https://contoso.service-now.com/sp?id=kb_article&sys_id=fedcba9876543210> (for internal use)
+Telephone (audio only)
+•
+Tap to join from a mobile device (attendees only)
+ UK <tel:+445550100000,,12345678901,,,,,#,,424242>
+HK <tel:+85255501000,,12345678901,,,,,#,,424242>
+US <tel:+15555550100,,12345678901,,,,,#,,424242>
+"""
+
+# The same block from body.html, as markitdown renders it for `kb convert`.
+CORP_ZOOM_MARKDOWN = """|  |  |  |
+| --- | --- | --- |
+| Host: | Taro Yamada | [Join Now](https://contoso.zoom.us/j/12345678901?pwd=AbCdEfGh12345) |
+| Meeting ID: | 123 4567 8901 |
+| Passcode: | 424242 |
+
+### Join via
+
+|  |
+| --- |
+| **Laptop / Mobile / Contoso Virtual Connect (VDI)**  * Click **Join Now** followed by **Allow to open Zoom** \
+[Detailed instructions](https://contoso.service-now.com/sp?id=kb_article) (for internal use) |
+| **Video Conference (VC) Unit**  * Tap **Join Zoom** on the touch panel. * Where there is not a Join Zoom option, \
+dial zoom@zoomcrc.com, then enter the meeting ID and passcode. |
+| **Telephone (audio only)**  * Tap to join from a mobile device (attendees only)  |  |  |  | | --- | --- | --- | \
+| [UK](tel:+445550100000,,12345678901,,,,,#,,424242) | [HK](tel:+85255501000,,12345678901,,,,,#,,424242) | |"""
+
+
 def make_eml(
     path, *, subject, frm, to, body, cc=(), date=None, msgid=None, refs=None, html=None, inline_png=None, attachments=()
 ):

@@ -9,7 +9,7 @@ import shutil
 from email.utils import getaddresses, parsedate_to_datetime
 from pathlib import Path
 
-from kbmail.noise import is_empty_response
+from kbmail.noise import is_empty_notice, strip_join_blocks
 from kbmail.records import message_id_for, message_index, message_paths, write_message
 from kbmail.workspace import Workspace
 
@@ -58,8 +58,11 @@ def import_eml(ws: Workspace, paths: list[str], force: bool = False, log=print) 
             "imported_from": str(f),
         }
         cal = next((pt for pt in msg.walk() if pt.get_content_type() == "text/calendar"), None)
-        if cal is not None and "METHOD:REPLY" in (cal.get_content() or "").upper():
+        method = (cal.get_content() or "").upper() if cal is not None else ""
+        if "METHOD:REPLY" in method:
             meta["message_class"] = "IPM.Schedule.Meeting.Resp"
+        elif "METHOD:CANCEL" in method:
+            meta["message_class"] = "IPM.Schedule.Meeting.Canceled"
         _, files_dir = message_paths(ws, meta)
         body_part = msg.get_body(preferencelist=("plain", "html"))
         body = body_part.get_content() if body_part else ""
@@ -99,7 +102,9 @@ def import_eml(ws: Workspace, paths: list[str], force: bool = False, log=print) 
                 rec["content_id"] = cid
             atts.append(rec)
         meta["attachments"] = atts
-        if ws.cfg("outlook.skip_meeting_responses", True) and is_empty_response(ws, meta, body):
+        if ws.cfg("outlook.strip_join_info", True):
+            body = strip_join_blocks(body)
+        if ws.cfg("outlook.skip_meeting_responses", True) and is_empty_notice(ws, meta, body):
             if files_dir.exists():
                 shutil.rmtree(files_dir)
             skipped += 1
@@ -108,6 +113,7 @@ def import_eml(ws: Workspace, paths: list[str], force: bool = False, log=print) 
         index.upsert(meta)
         n += 1
     index.save()
-    ws.record_run("import_eml", imported=n, skipped_responses=skipped)
-    log(f"Imported {n} message(s)." + (f" Skipped {skipped} meeting response(s) without a comment." if skipped else ""))
+    ws.record_run("import_eml", imported=n, skipped_notices=skipped)
+    note = f" Skipped {skipped} meeting response(s)/cancellation(s) without a comment." if skipped else ""
+    log(f"Imported {n} message(s).{note}")
     return n

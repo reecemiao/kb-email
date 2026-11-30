@@ -21,7 +21,7 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from kbmail.noise import is_empty_response
+from kbmail.noise import is_empty_notice, strip_join_blocks, strip_meeting_links
 from kbmail.records import calendar_index, message_id_for, message_index, message_paths, write_message
 from kbmail.textutil import dump_frontmatter, now_iso, parse_dt, short_hash, slugify
 from kbmail.workspace import Workspace
@@ -268,9 +268,11 @@ def export_item(
     }
     o = ws.config["outlook"]
     body = _safe(lambda: item.Body, "") or ""
-    if o.get("skip_meeting_responses", True) and is_empty_response(ws, meta, body):
+    if o.get("strip_join_info", True):
+        body = strip_join_blocks(body)
+    if o.get("skip_meeting_responses", True) and is_empty_notice(ws, meta, body):
         if stats is not None:
-            stats["skipped_responses"] = stats.get("skipped_responses", 0) + 1
+            stats["skipped_notices"] = stats.get("skipped_notices", 0) + 1
         return None
     if len(body) > o["max_body_chars"]:
         body = body[: o["max_body_chars"]] + "\n\n[… truncated by kbmail]"
@@ -307,7 +309,7 @@ def export_mail(
     state = ws.load_json(EXPORT_STATE, {"folders": {}})
     index = message_index(ws)
     now = datetime.now().astimezone()
-    summary = {"exported": 0, "skipped_existing": 0, "skipped_responses": 0, "folders": {}}
+    summary = {"exported": 0, "skipped_existing": 0, "skipped_notices": 0, "folders": {}}
     for folder, is_sent in resolve_folders(
         ns, folders or o["folders"], include_subfolders, all_folders, o.get("extra_folders") or []
     ):
@@ -324,7 +326,7 @@ def export_mail(
         item = items.GetFirst()
         newest = parse_dt(fstate.get("last_received")) if fstate.get("last_received") else None
         n_new = n_seen = 0
-        skipped_before = summary["skipped_responses"]
+        skipped_before = summary["skipped_notices"]
         while item is not None:
             rt = com_dt(_safe(lambda: item.ReceivedTime))
             if rt is not None and rt < since:
@@ -345,14 +347,14 @@ def export_mail(
             "since_used": since.isoformat(),
         }
         summary["folders"][fpath] = {"new": n_new, "seen": n_seen, "since": since.isoformat()}
-        n_resp = summary["skipped_responses"] - skipped_before
+        n_notices = summary["skipped_notices"] - skipped_before
         summary["exported"] += n_new
-        summary["skipped_existing"] += n_seen - n_new - n_resp
-        resp = f", {n_resp} meeting response(s) without a comment skipped" if n_resp else ""
-        log(f"{fpath}: {n_new} new / {n_seen} in window (since {since:%Y-%m-%d %H:%M}){resp}")
+        summary["skipped_existing"] += n_seen - n_new - n_notices
+        skipped = f", {n_notices} meeting response(s)/cancellation(s) without a comment skipped" if n_notices else ""
+        log(f"{fpath}: {n_new} new / {n_seen} in window (since {since:%Y-%m-%d %H:%M}){skipped}")
     index.save()
     ws.save_json(EXPORT_STATE, state)
-    ws.record_run("export_mail", exported=summary["exported"], skipped_responses=summary["skipped_responses"])
+    ws.record_run("export_mail", exported=summary["exported"], skipped_notices=summary["skipped_notices"])
     return summary
 
 
@@ -398,7 +400,7 @@ def _attendees(item) -> list[dict]:
     return out
 
 
-_TEAMS_BOILERPLATE = re.compile(r"_{20,}.*?(Microsoft Teams|Join the meeting).*?_{20,}", re.S | re.I)
+JOIN_INFO_REMOVED = "[online meeting join info removed]"
 
 
 def export_calendar(ws: Workspace, days: int | None = None, future_days: int | None = None, log=print) -> dict:
@@ -433,7 +435,10 @@ def export_calendar(ws: Workspace, days: int | None = None, future_days: int | N
         body = _safe(lambda: item.Body, "") or ""
         location = _safe(lambda: item.Location, "") or ""
         online = bool(re.search(r"teams\.microsoft\.com|zoom\.us|webex", body + location, re.I))
-        body = _TEAMS_BOILERPLATE.sub("[online meeting join info removed]", body)[:8000]
+        if o.get("strip_join_info", True):
+            body = strip_join_blocks(body, JOIN_INFO_REMOVED)
+            location = strip_meeting_links(location)
+        body = body[:8000]
         org = _safe(lambda: item.GetOrganizer(), None)
         meta = {
             "id": eid,

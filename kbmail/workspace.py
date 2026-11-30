@@ -56,6 +56,7 @@ DEFAULT_CONFIG: dict = {
         "overlap_hours": 24,
         "max_body_chars": 60000,
         "skip_meeting_responses": True,
+        "strip_join_info": True,
         "boilerplate_lines": [
             "(?i)(internal|public|confidential|restricted|highly restricted)",
         ],
@@ -156,7 +157,10 @@ CONFIG_HELP: dict[str, str] = {
     "outlook.attachment_max_mb": "skip attachments larger than this",
     "outlook.overlap_hours": "delta export re-reads this much before the last watermark",
     "outlook.max_body_chars": "truncate longer plain-text bodies",
-    "outlook.skip_meeting_responses": "don't export accept/decline/tentative replies that have no comment",
+    "outlook.skip_meeting_responses": "don't export meeting responses (accept/decline/tentative) and cancellations "
+    "that have no comment",
+    "outlook.strip_join_info": "remove Teams/Zoom/Webex join blocks (links, meeting ids, passcodes, dial-ins) from "
+    "mail and calendar text, and meeting links from calendar locations, at export (body.html keeps the original)",
     "outlook.boilerplate_lines": "regexes for whole lines that are not a comment (e.g. classification labels)",
     "labeling.batch_size": "messages per Copilot labeling batch (label prepare --batch-size)",
     "labeling.limit": "max messages to queue per `label prepare` (empty = all) (--limit)",

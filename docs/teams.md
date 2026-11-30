@@ -126,6 +126,47 @@ The chat text keeps a `[file: name](link)` line for every shared file. If a file
 chat, a later import links it. `kbmail teams import` reports how many shared files are still
 waiting.
 
+### Choose which chats
+
+By default every chat is imported. To import only some, list them in `kbmail.yaml`:
+
+```yaml
+teams:
+  chats:                         # empty = every chat
+    - "Payment cut-over"         # a group chat's name
+    - "Engineering*"             # * and ? are wildcards (case doesn't matter)
+    - sarah@contoso.com          # a person: your 1:1 chat with them (name or e-mail)
+    - "19:4c5969af...@thread.v2" # a chat id
+  skip_chats:                    # never import these, even if teams.chats matches
+    - "Lunch*"
+```
+
+`kbmail teams chats` lists every chat the flow has delivered so far, newest first, including files
+that haven't been imported yet. It shows each chat's name, the people in it, its id, and whether
+the current settings import or skip it. Let the flow run for a day, then run `kbmail teams chats`
+before your first `kbmail teams import`. Pick your chats, set `teams.chats`, check the list again,
+and then import. Chats without a name show as "Chat with ...", and a wildcard on that title works
+too, e.g. `"Chat with *Ken*"`.
+
+- A skipped chat's messages and files are not imported. Its flow files are still moved to
+  `_imported`, so if you add the chat later, run `kbmail teams import "<the folder>\_imported"`
+  to bring in what was already delivered.
+- Removing a chat from the list stops new imports. Chat-days already imported stay.
+- A person entry matches 1:1 chats only. For group chats, use the name, a wildcard or the id.
+
+**Keep the other chats out of OneDrive too (optional).** With the setting above, the flow still
+saves every chat and kbmail ignores the rest. To have the flow save only some chats, which also
+saves Power Automate actions, add a filter in the flow:
+
+1. Between List chats and Apply to each, add **Data Operation → Filter array**. *From*: the
+   `value` output of List chats. In advanced mode, enter your chat ids from `kbmail teams chats`:
+   ```
+   @contains(createArray('19:4c5969af...@thread.v2', '19:aa..._bb...@unq.gbl.spaces'), item()?['id'])
+   ```
+2. Point **Apply to each** at the *Body* of the Filter array instead of the `value` of List chats.
+
+New chats are then not saved until you add their ids, so keep `teams.chats` in kbmail as well.
+
 ### Limits
 
 - **Starts from now.** The flow only picks up messages from the look-back window, at most 50 per

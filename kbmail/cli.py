@@ -431,7 +431,9 @@ def cmd_teams(args):
     from kbmail import teams
 
     ws = _ws(args)
-    if args.action == "import":
+    if args.action == "chats":
+        teams.list_chats(ws)
+    elif args.action == "import":
         try:
             teams.import_graph_json(ws, args.paths or None)
         except RuntimeError as e:
@@ -716,8 +718,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("path")
     s.set_defaults(func=cmd_draft_outlook)
 
-    s = sub.add_parser("teams", help="Teams chats: import the Power Automate flow's files, or pasted chat text")
-    s.add_argument("action", choices=["import", "import-text"])
+    s = sub.add_parser(
+        "teams", help="Teams chats: import the Power Automate flow's files or pasted chat text; list chats seen"
+    )
+    s.add_argument("action", choices=["import", "import-text", "chats"])
     s.add_argument(
         "paths", nargs="*", help="(import) JSON files/folders, default teams.import_dir; (import-text) text files"
     )

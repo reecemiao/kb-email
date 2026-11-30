@@ -34,6 +34,7 @@ Commands that change state wait for each other, so never run two kbmail commands
 | `kbmail import-eml <file-or-folder>...` | import saved .eml files |
 | `kbmail teams import [json files/folders]` | Teams chats as chat-day records, from the files a Power Automate flow saved (default folder: teams.import_dir, the synced OneDrive folder); files shared in the chats (in its files/ subfolder) become attachments |
 | `kbmail teams import-text <file.txt>... [--title T]` | import chats copied from the Teams window |
+| `kbmail teams chats` | list the Teams chats seen so far and whether teams.chats / teams.skip_chats import them |
 
 ## Reading mail
 

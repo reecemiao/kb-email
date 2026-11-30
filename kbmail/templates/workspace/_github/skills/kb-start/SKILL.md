@@ -15,7 +15,9 @@ user whenever a stage needs them (marked USER).
    subfolders; mention `--include-subfolders`, `--all-folders`, `--folder`). On non-Windows machines the
    user can use `kbmail import-eml <folder>` instead.
    Optional, Teams chats: if the user has built the Power Automate flow from docs/teams.md and
-   OneDrive syncs its folder, run `kbmail teams import` and set `sync.teams: true`. Otherwise point
+   OneDrive syncs its folder, run `kbmail teams chats` first (it lists the waiting chats without
+   importing) and ask which chats belong in the KB; put them in `teams.chats` (or the unwanted ones
+   in `teams.skip_chats`). Then run `kbmail teams import` and set `sync.teams: true`. Otherwise point
    them to that flow, `kbmail teams import-text` for pasted chats, and meeting transcripts into
    `raw/inbox/`.
 3. Areas, if the user chose proposals: follow `/kb-areas` (USER picks the areas).

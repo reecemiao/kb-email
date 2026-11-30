@@ -263,7 +263,8 @@ Graph sign-in on the PC and no Exchange Online mailbox is needed:
 - **Power Automate flow:** a flow that you build once saves your recent chats as JSON in a
   OneDrive folder every few hours. It can also download the files shared in them, which become
   attachments like in mail. `kbmail teams import` (or `kbmail sync` with `sync.teams: true`)
-  imports what OneDrive syncs down.
+  imports what OneDrive syncs down. `teams.chats` limits it to the chats you choose, and
+  `kbmail teams chats` lists the ones seen so far.
 - **Pasted text:** `kbmail teams import-text` for chats copied from the Teams window, for example
   the older history of a chat.
 - **Meeting transcripts** (`.vtt`/`.docx`) dropped into `raw/inbox/`.

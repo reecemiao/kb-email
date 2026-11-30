@@ -132,6 +132,8 @@ DEFAULT_CONFIG: dict = {
     },
     "teams": {
         "import_dir": "%OneDriveCommercial%/kb-teams",
+        "chats": [],
+        "skip_chats": [],
     },
 }
 
@@ -221,6 +223,8 @@ CONFIG_HELP: dict[str, str] = {
     "directory.connect_timeout": "seconds",
     "directory.receive_timeout": "seconds",
     "teams.import_dir": "the synced OneDrive folder the Power Automate flow saves chats to (docs/teams.md)",
+    "teams.chats": "import only these chats (empty = all): chat names (* wildcards), people (1:1 chats), ids",
+    "teams.skip_chats": "never import these chats (same forms as teams.chats; wins over it)",
 }
 
 

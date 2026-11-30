@@ -72,7 +72,7 @@ def test_power_automate_folder_route(ws, mailbox, tmp_path, monkeypatch):
     write_flow_file(folder, "20261027-030000-b.json", group, grp, members)
 
     r = teams.import_graph_json(ws, log=quiet)  # what `kbmail sync` runs with sync.teams: true
-    assert r == {"messages": 3, "records": 2, "chats": 2}  # the system event is skipped
+    assert r == {"messages": 3, "records": 2, "chats": 2, "skipped_chats": 0}  # the system event is skipped
     recs = {x["subject"]: x for x in message_index(ws).all() if x["source"] == "teams"}
     assert set(recs) == {"Chat with Sarah Tanaka", "Payment cut-over"}  # me (Taro) left out of the title
     assert recs["Chat with Sarah Tanaka"]["from"] == {"name": "Sarah Tanaka", "email": "sarah@contoso.com"}
@@ -230,3 +230,65 @@ def test_chat_file_is_converted_into_the_kb_like_a_mail_attachment(ws, tmp_path)
     assert kb.convert(ws, log=quiet)["converted"] == 1
     src = ws.path(kb.CONVERT_DIR, rec["thread_id"], "thread.md").read_text(encoding="utf-8")
     assert "### Attachment: spec.docx" in src and "Settlement runs at 02:00 JST." in src
+
+
+def test_only_chosen_chats_are_imported(ws, mailbox, tmp_path):
+    import_eml(ws, [str(mailbox)], log=quiet)  # Sarah Tanaka <sarah@contoso.com> known from mail; me = Taro Yamada
+    folder = tmp_path / "kb-teams"
+    ws.config["teams"]["import_dir"] = str(folder)
+    ws.config["teams"]["chats"] = ["payment*", "sarah@contoso.com"]
+    sarah, ken = "19:me_sarah@unq.gbl.spaces", "19:me_ken@unq.gbl.spaces"
+    chats = {
+        GROUP_ID: ({"id": GROUP_ID, "topic": "Payment cut-over"}, "u3", "Hanako Sato", "Freeze moved"),
+        "19:lunch@thread.v2": ({"id": "19:lunch@thread.v2", "topic": "Lunch club"}, "u4", "Ken Ito", "Ramen?"),
+        sarah: ({"id": sarah, "topic": None}, "u1", "Sarah Tanaka", "Refund job failed"),
+        ken: ({"id": ken, "topic": None}, "u4", "Ken Ito", "Weekend plans"),
+    }
+    for n, (cid, (chat, uid, name, text)) in enumerate(chats.items()):
+        m = msg(f"c{n}", "2026-10-27T01:00:00Z", uid, name, f"<p>{text}</p>", cid)
+        if cid == ken:
+            m["attachments"] = [shared_file("att-k", "photo.jpg")]
+        write_flow_file(folder, f"20261027-010000-{n}.json", chat, [m])
+    (folder / "files").mkdir()
+    (folder / "files" / "att-k_photo.jpg").write_bytes(b"j")
+
+    # Choosing comes first: the listing reads the files still waiting, and imports nothing.
+    waiting = {r["title"]: r["import"] for r in teams.list_chats(ws, out=quiet)}
+    assert waiting == {
+        "Payment cut-over": True,
+        "Lunch club": False,
+        "Chat with Sarah Tanaka": True,
+        "Chat with Ken Ito": False,
+    }
+    assert not [x for x in message_index(ws).all() if x["source"] == "teams"] and len(list(folder.glob("*.json"))) == 4
+
+    r = teams.import_graph_json(ws, log=quiet)
+    assert r == {"messages": 2, "records": 2, "chats": 2, "skipped_chats": 2}
+    assert {x["subject"] for x in message_index(ws).all() if x["source"] == "teams"} == {
+        "Payment cut-over",
+        "Chat with Sarah Tanaka",
+    }
+    assert not (folder / "files" / "att-k_photo.jpg").exists()  # a skipped chat's download is retired too
+
+    # Next run: only I wrote in Sarah's chat. It still matches, because its people are remembered.
+    write_flow_file(
+        folder,
+        "20261027-040000-x.json",
+        {"id": sarah, "topic": None},
+        [msg("c9", "2026-10-27T03:00:00Z", "u2", "Taro Yamada", "<p>Fixed</p>", sarah)],
+    )
+    assert teams.import_graph_json(ws, log=quiet)["messages"] == 1
+
+    rows = {r["title"]: r for r in teams.list_chats(ws, out=quiet)}
+    assert {t for t, r in rows.items() if r["import"]} == {"Payment cut-over", "Chat with Sarah Tanaka"}
+    assert rows["Chat with Ken Ito"]["id"] == ken and rows["Chat with Sarah Tanaka"]["last"].startswith("2026-10-27T03")
+
+    # skip_chats wins; adding a chat later backfills it from the files kept in _imported.
+    ws.config["teams"]["skip_chats"] = ["Payment cut-over"]
+    ws.config["teams"]["chats"] = ["payment*", "sarah@contoso.com", "Ken Ito"]
+    assert not teams.chat_wanted(ws, {**rows["Payment cut-over"], "people": []})
+    r = teams.import_graph_json(ws, [str(folder / "_imported")], log=quiet)
+    subjects = [x["subject"] for x in message_index(ws).all() if x["source"] == "teams"]
+    assert sorted(subjects) == ["Chat with Ken Ito", "Chat with Sarah Tanaka", "Payment cut-over"]
+    ken_rec = next(x for x in message_index(ws).all() if x["subject"] == "Chat with Ken Ito")
+    assert ken_rec["attachments"][0]["bytes"] == 1  # its file is found in _imported/files

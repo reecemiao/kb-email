@@ -13,6 +13,7 @@ KB selection, people inference and the wiki all work on Teams unchanged.
 
 from __future__ import annotations
 
+import fnmatch
 import html as _html
 import json
 import re
@@ -119,6 +120,16 @@ def _downloaded(ws: Workspace, att_id: str):
     return None
 
 
+def _retire_download(ws: Workspace, src) -> None:
+    """Move a downloaded chat file out of files/ once it is read; later references find it in _imported."""
+    import shutil
+
+    if src.parent == import_dir(ws) / "files":
+        done = src.parent.parent / "_imported" / "files"
+        done.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), done / src.name)
+
+
 def link_files(ws: Workspace, meta: dict, refs: list[dict]) -> list[dict]:
     """Attachment entries for the files shared in a chat-day, in the shape mail attachments use.
 
@@ -141,10 +152,7 @@ def link_files(ws: Workspace, meta: dict, refs: list[dict]) -> list[dict]:
         elif src is not None:
             files_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
-            if src.parent == import_dir(ws) / "files":  # read once; later references find it in _imported
-                done = src.parent.parent / "_imported" / "files"
-                done.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(src), done / src.name)
+            _retire_download(ws, src)
         if dst.exists():
             rec.update(bytes=dst.stat().st_size, file=ws.rel(dst))
         elif "skipped" not in rec:
@@ -225,11 +233,95 @@ def ingest_graph_chat(ws: Workspace, index, chat: dict, messages: list[dict], kn
         )
     # Without a member list (Power Automate's "List chats" has none), the people who spoke stand in.
     plain = [{"name": m["name"], "email": m["email"]} for m in members or senders.values()]
-    others = [p["name"] for p in plain if p["email"] not in ws.me_emails and p["name"] != "?"]
+    others = [p["name"] for p in plain if not _is_me(ws, p) and p["name"] != "?"]
     title = chat.get("topic") or ("Chat with " + ", ".join(others[:5]) if others else "Teams chat")
     for day, msgs in days_map.items():
         write_chat_day(ws, index, chat["id"], title, chat.get("chatType", "chat"), plain, day, msgs, "flow")
     return sum(len(v) for v in days_map.values()), len(days_map)
+
+
+# ---------------------------------------------------------------- which chats to import
+
+CHATS_STATE = "state/teams_chats.json"  # every chat seen: name, people, last message (for `kbmail teams chats`)
+
+
+def _is_me(ws: Workspace, p: dict) -> bool:
+    me_name = (ws.cfg("me.name") or "").strip().lower()
+    email, name = (p.get("email") or "").lower(), (p.get("name") or "").strip().lower()
+    return email in ws.me_emails or (bool(me_name) and name == me_name)
+
+
+def _as_list(v) -> list[str]:
+    return [v] if isinstance(v, str) else [str(x) for x in v or []]
+
+
+def chat_info(ws: Workspace, chat: dict, messages: list[dict], known: dict, seen: dict) -> dict:
+    """A chat's id, name (group chats), title and the other people in it (remembered across imports)."""
+    people = {p["name"]: p for p in seen.get("people") or []}
+    for m in chat.get("members") or []:
+        if isinstance(m, dict) and m.get("displayName"):
+            n = m["displayName"]
+            people[n] = {"name": n, "email": (m.get("email") or known.get(n.strip().lower(), "")).lower()}
+    for m in messages:
+        n = ((m.get("from") or {}).get("user") or {}).get("displayName")
+        if n and n not in people:
+            people[n] = {"name": n, "email": known.get(n.strip().lower(), "")}
+    others = [p for p in people.values() if not _is_me(ws, p)]
+    name = chat.get("topic") or ""
+    title = name or ("Chat with " + ", ".join(p["name"] for p in others[:5]) if others else "Teams chat")
+    return {"id": chat["id"], "name": name, "title": title, "people": others}
+
+
+def _matches(entry: str, info: dict) -> bool:
+    e = entry.strip().lower()
+    if not e:
+        return False
+    if e == info["id"].lower():
+        return True
+    p = info["people"]
+    if not info["name"] and len(p) == 1 and e in {p[0]["name"].lower(), p[0]["email"]}:
+        return True  # a person: your 1:1 chat with them
+    return fnmatch.fnmatchcase(info["title"].lower(), e)  # a chat's name; * and ? are wildcards
+
+
+def chat_wanted(ws: Workspace, info: dict) -> bool:
+    """teams.skip_chats wins; otherwise an empty teams.chats means every chat."""
+    if any(_matches(e, info) for e in _as_list(ws.cfg("teams.skip_chats"))):
+        return False
+    wanted = _as_list(ws.cfg("teams.chats"))
+    return not wanted or any(_matches(e, info) for e in wanted)
+
+
+def list_chats(ws: Workspace, out=print) -> list[dict]:
+    """Every chat the flow has delivered so far, newest first, and whether teams.chats imports it.
+
+    Chats still waiting in teams.import_dir are included, so you can choose before importing anything.
+    """
+    seen = ws.load_json(CHATS_STATE, {})
+    if import_dir(ws).is_dir():
+        _, chats, msgs = _scan(ws, None, out)
+        if msgs:
+            known = known_names(ws)
+            for cid, by_id in msgs.items():
+                _remember(ws, seen, chats.get(cid) or {"id": cid}, list(by_id.values()), known)
+            ws.save_json(CHATS_STATE, seen)
+    if not seen:
+        out("No Teams chats seen yet. Run `kbmail teams import` once the flow has saved some.")
+        return []
+    rows = []
+    for cid, s in sorted(seen.items(), key=lambda kv: kv[1].get("last", ""), reverse=True):
+        info = {"id": cid, "name": s.get("name", ""), "title": s.get("title", ""), "people": s.get("people", [])}
+        rows.append({**info, "last": s.get("last", ""), "import": chat_wanted(ws, info)})
+    out(f"{'':6}  {'last msg':10}  {'chat':40}  {'people':40}  id")
+    for r in rows:
+        people = ", ".join(p["email"] or p["name"] for p in r["people"][:4])
+        mark = "import" if r["import"] else "skip"
+        out(f"{mark:6}  {r['last'][:10]:10}  {r['title'][:40]:40}  {people[:40]:40}  {r['id']}")
+    out(
+        "\nTo import only some chats, list them under teams.chats in kbmail.yaml: a chat's name (* wildcards), "
+        "a person's name or e-mail (your 1:1 chat with them), or an id. teams.skip_chats excludes chats."
+    )
+    return rows
 
 
 # ---------------------------------------------------------------- Power Automate flow files (OneDrive folder)
@@ -272,17 +364,11 @@ def import_dir(ws: Workspace):
     return ws.path(os.path.expanduser(os.path.expandvars(raw)))
 
 
-def import_graph_json(ws: Workspace, paths: list[str] | None = None, move: bool = True, log=print) -> dict:
-    """Import the chat files the Power Automate flow saved (teams.import_dir), or the given files/folders."""
-    import shutil
+def _scan(ws: Workspace, paths: list[str] | None, log=print):
+    """Read flow files (default: those waiting in teams.import_dir). Returns (files, chats, messages by chat)."""
     from pathlib import Path
 
     folder = import_dir(ws)
-    if not paths and not folder.is_dir():
-        raise RuntimeError(
-            f"teams.import_dir {folder} does not exist. Point it at the OneDrive folder the Power Automate "
-            "flow writes to, synced to this PC - see docs/teams.md"
-        )
     files: list[Path] = []
     for p in [Path(x) for x in paths] if paths else [folder]:
         p = p if p.is_absolute() else ws.path(str(p)) if not p.exists() else p
@@ -305,14 +391,49 @@ def import_graph_json(ws: Workspace, paths: list[str] | None = None, move: bool 
                 chats[cid] = {**chats.get(cid, {}), **obj}
             elif cid:
                 msgs.setdefault(cid, {})[obj["id"]] = obj
+    return files, chats, msgs
+
+
+def _remember(ws: Workspace, seen: dict, chat: dict, messages: list[dict], known: dict) -> dict:
+    """Update the seen-chats record for `kbmail teams chats` and return the chat's info."""
+    cid = chat["id"]
+    info = chat_info(ws, chat, messages, known, seen.get(cid, {}))
+    last = max([seen.get(cid, {}).get("last", ""), *(m.get("createdDateTime", "") for m in messages)])
+    seen[cid] = {"name": info["name"], "title": info["title"], "people": info["people"], "last": last}
+    return info
+
+
+def import_graph_json(ws: Workspace, paths: list[str] | None = None, move: bool = True, log=print) -> dict:
+    """Import the chat files the Power Automate flow saved (teams.import_dir), or the given files/folders."""
+    import shutil
+
+    folder = import_dir(ws)
+    if not paths and not folder.is_dir():
+        raise RuntimeError(
+            f"teams.import_dir {folder} does not exist. Point it at the OneDrive folder the Power Automate "
+            "flow writes to, synced to this PC - see docs/teams.md"
+        )
+    files, chats, msgs = _scan(ws, paths, log)
     index = message_index(ws)
     known = known_names(ws) if msgs else {}
-    n_msgs = n_records = 0
+    seen = ws.load_json(CHATS_STATE, {})
+    n_msgs = n_records = skipped = 0
     for cid, by_id in msgs.items():
         chat = chats.get(cid) or {"id": cid, "chatType": "chat"}
+        info = _remember(ws, seen, chat, list(by_id.values()), known)
+        if not chat_wanted(ws, info):
+            skipped += 1
+            for m in by_id.values():  # its downloaded files are not needed either
+                for r in file_refs(m):
+                    src = _downloaded(ws, r["id"])
+                    if src is not None:
+                        _retire_download(ws, src)
+            continue
         got, recs = ingest_graph_chat(ws, index, chat, list(by_id.values()), known=known)
         n_msgs += got
         n_records += recs
+    if msgs:
+        ws.save_json(CHATS_STATE, seen)
     late = link_late_files(ws, index)
     index.save()
     if move:
@@ -330,12 +451,13 @@ def import_graph_json(ws: Workspace, paths: list[str] | None = None, move: bool 
         if a.get("skipped") == NOT_DOWNLOADED
     )
     log(
-        f"Teams: {n_msgs} message(s) from {len(msgs)} chat(s) -> {n_records} chat-day record(s)"
+        f"Teams: {n_msgs} message(s) from {len(msgs) - skipped} chat(s) -> {n_records} chat-day record(s)"
+        + (f"; {skipped} chat(s) skipped by teams.chats / teams.skip_chats" if skipped else "")
         + (f"; {late} chat file(s) linked that synced late" if late else "")
         + (f"; {waiting} shared file(s) not downloaded yet" if waiting else "")
         + "."
     )
-    return {"messages": n_msgs, "records": n_records, "chats": len(msgs)}
+    return {"messages": n_msgs, "records": n_records, "chats": len(msgs) - skipped, "skipped_chats": skipped}
 
 
 # ---------------------------------------------------------------- pasted chat text

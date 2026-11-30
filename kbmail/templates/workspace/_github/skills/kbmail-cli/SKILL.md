@@ -32,10 +32,9 @@ Commands that change state wait for each other, so never run two kbmail commands
 |---|---|
 | `kbmail export [--days N] [--include-subfolders] [--all-folders] [--folder F]... [--no-calendar] [--calendar-only] [--force]` | Outlook mail + calendar (Windows); delta by default |
 | `kbmail import-eml <file-or-folder>...` | import saved .eml files |
-| `kbmail teams export [--via powershell\|graph\|outlook] [--days N]` | Teams chats as chat-day records (powershell = scripts/teams-export.ps1, no app registration) |
-| `kbmail teams import [json files/folders]` | import saved Graph JSON (default folder `data/teams-graph`) |
+| `kbmail teams import [json files/folders]` | Teams chats as chat-day records, from the files a Power Automate flow saved (default folder: teams.import_dir, the synced OneDrive folder); files shared in the chats (in its files/ subfolder) become attachments |
 | `kbmail teams import-text <file.txt>... [--title T]` | import chats copied from the Teams window |
-| `kbmail teams probe-outlook` | check whether Outlook exposes the Teams chat folder |
+| `kbmail teams chats` | list the Teams chats seen so far and whether teams.chats / teams.skip_chats import them |
 
 ## Reading mail
 

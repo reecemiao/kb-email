@@ -131,12 +131,9 @@ DEFAULT_CONFIG: dict = {
         "receive_timeout": 30,
     },
     "teams": {
-        "via": "powershell",
-        "import_dir": "data/teams-graph",
-        "tenant": "organizations",
-        "client_id": "",
-        "days": 30,
-        "token_cache": "state/msal_cache.bin",
+        "import_dir": "%OneDriveCommercial%/kb-teams",
+        "chats": [],
+        "skip_chats": [],
     },
 }
 
@@ -225,12 +222,9 @@ CONFIG_HELP: dict[str, str] = {
     "directory.max_lookups": "max directory lookups per run",
     "directory.connect_timeout": "seconds",
     "directory.receive_timeout": "seconds",
-    "teams.via": "powershell (no app registration) | graph (own Entra app) | outlook (teams export --via)",
-    "teams.import_dir": "where scripts/teams-export.ps1 saves Graph JSON for `kbmail teams import`",
-    "teams.tenant": "Entra tenant id or domain",
-    "teams.client_id": "Entra app (public client) id with Chat.Read",
-    "teams.days": "Teams look-back window (teams export --days)",
-    "teams.token_cache": "MSAL token cache path (keep it out of git)",
+    "teams.import_dir": "the synced OneDrive folder the Power Automate flow saves chats to (docs/teams.md)",
+    "teams.chats": "import only these chats (empty = all): chat names (* wildcards), people (1:1 chats), ids",
+    "teams.skip_chats": "never import these chats (same forms as teams.chats; wins over it)",
 }
 
 

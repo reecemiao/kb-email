@@ -80,9 +80,10 @@ wiki:
   stale_below: 0.35
 
 teams:
-  via: powershell          # powershell (scripts/teams-export.ps1, no app registration) | graph | outlook
-  import_dir: data/teams-graph
-  tenant: organizations    # graph route only: your tenant id / domain
-  client_id: ""            # graph route only: Entra app id with Chat.Read (needs IT) - see docs/teams.md
-  days: 30
-  token_cache: state/msal_cache.bin
+  # The OneDrive folder the Power Automate flow saves chats to, synced to this PC (docs/teams.md).
+  # Imported by `kbmail teams import`, and by `kbmail sync` when sync.teams is true.
+  import_dir: "%OneDriveCommercial%/kb-teams"
+  # Which chats to import. `kbmail teams chats` lists the ones seen so far. Each entry is a chat's
+  # name (* wildcards), a person's name or e-mail (your 1:1 chat with them), or a chat id.
+  chats: []                # empty = every chat, e.g. ["Payment cut-over", "Engineering*", sarah@contoso.com]
+  skip_chats: []           # never import these, even when teams.chats matches

@@ -19,7 +19,7 @@ Nothing needs an API key: the only LLM is the Copilot you already have in VS Cod
 ```mermaid
 flowchart LR
   OL["Outlook (pywin32)"] -->|kbmail export| D["data/messages + state/index.jsonl"]
-  TM["Teams (Power Automate → OneDrive)"] -->|kbmail teams import| D
+  TM["Teams (pasted chats)"] -->|kbmail teams import-text| D
   D -->|rules.yaml| L{labels}
   D -->|/kb-label| L
   L -->|kbmail review| C[confirmed labels]
@@ -257,19 +257,16 @@ other commands write in the meantime.
 
 ## Teams
 
-The same pipeline works on Teams chats: each chat-day becomes one record (`source: teams`). No
-Graph sign-in on the PC and no Exchange Online mailbox is needed:
+The same pipeline works on Teams chats: each chat-day becomes one record (`source: teams`). There is
+no automatic route here, because Graph, an Exchange Online mailbox and the Power Automate action
+that reads chats are all blocked. So:
 
-- **Power Automate flow:** a flow that you build once saves your recent chats as JSON in a
-  OneDrive folder every few hours. It can also download the files shared in them, which become
-  attachments like in mail. `kbmail teams import` (or `kbmail sync` with `sync.teams: true`)
-  imports what OneDrive syncs down. `teams.chats` limits it to the chats you choose, and
-  `kbmail teams chats` lists the ones seen so far.
-- **Pasted text:** `kbmail teams import-text` for chats copied from the Teams window, for example
-  the older history of a chat.
-- **Meeting transcripts** (`.vtt`/`.docx`) dropped into `raw/inbox/`.
+- **Pasted text:** copy a chat from the Teams window and run `kbmail teams import-text <file>`.
+  Pasting the same chat again later adds only the new messages.
+- **Meeting transcripts** (`.vtt`/`.docx`) and **files shared in chats** (from OneDrive) go into
+  `raw/inbox/` for `kbmail raw import`.
 
-See [docs/teams.md](docs/teams.md) for the step-by-step flow and its limits.
+See [docs/teams.md](docs/teams.md) for details, and for the routes that are blocked and why.
 
 ## More
 

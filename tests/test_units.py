@@ -3,7 +3,7 @@ import pytest
 from kbmail import rules
 from kbmail.records import message_index
 from kbmail.redact import redact
-from kbmail.teams import html_to_text, write_chat_day
+from kbmail.teams import write_chat_day
 from kbmail.textutil import normalize_subject, strip_quoted, tokenize
 from kbmail.workspace import init_workspace
 
@@ -122,7 +122,6 @@ def test_teams_chat_day_merge(tmp_path):
     assert rid == rid2
     body = ws.path(idx.get(rid)["path"]).read_text(encoding="utf-8")
     assert "hello" in body and "hi" in body
-    assert html_to_text("<p>a&amp;b</p><br>c") == "a&b\n\nc"
 
 
 def test_init_upgrade_keeps_user_files(tmp_path):

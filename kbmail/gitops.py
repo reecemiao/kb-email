@@ -26,9 +26,7 @@ DENY: list[tuple[re.Pattern, str]] = [
     (re.compile(r"(^|/)\.env$"), "local environment file (may contain ids or secrets); put settings in kbmail.yaml"),
     (re.compile(r"^state/msal_cache\.bin$"), "Microsoft sign-in token cache"),
     (
-        re.compile(
-            r"^state/(index\.jsonl|calendar_index\.jsonl|export_state\.json|teams_state\.json|teams_chats\.json|people\.json)$"
-        ),
+        re.compile(r"^state/(index\.jsonl|calendar_index\.jsonl|export_state\.json|teams_state\.json|people\.json)$"),
         "tied to the local mail export",
     ),
     (re.compile(r"^raw/inbox/"), "original documents (their Markdown in raw/docs/ is tracked)"),

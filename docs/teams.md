@@ -105,74 +105,6 @@ can't be used to skip quiet chats: it changes only when the chat is renamed or i
 not when someone posts. Each run costs about two actions per chat, so about 100 per run for 50
 chats. Power Automate limits actions per user per day.
 
-**Check against Code view.** Select the loop and open **Code view** (read-only). With step 3 it
-should read as below; step 5 adds more actions under `Create_file`. The loop sits directly under
-List chats, with no second loop inside it.
-
-```json
-{
-  "type": "Foreach",
-  "foreach": "@outputs('List_chats')?['body/value']",
-  "actions": {
-    "Get_messages_in_a_chat": {
-      "type": "OpenApiConnection",
-      "inputs": {
-        "parameters": {
-          "chatId": "@item()?['id']",
-          "$filter": "@concat('lastModifiedDateTime gt ', formatDateTime(addHours(utcNow(), -4), 'yyyy-MM-ddTHH:mm:ssZ'))",
-          "$orderby": "lastModifiedDateTime desc",
-          "$top": "50"
-        },
-        "host": {
-          "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
-          "connection": "shared_teams",
-          "operationId": "GetMessagesFromChat"
-        }
-      }
-    },
-    "Condition": {
-      "type": "If",
-      "expression": {
-        "and": [{ "greater": ["@length(body('Get_messages_in_a_chat')?['value'])", 0] }]
-      },
-      "actions": {
-        "List_chat_or_channel_members": {
-          "type": "OpenApiConnection",
-          "inputs": {
-            "parameters": { "threadType": "groupchat", "body/recipient": "@item()?['id']" },
-            "host": {
-              "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
-              "connection": "shared_teams",
-              "operationId": "ListMembers"
-            }
-          }
-        },
-        "Create_file": {
-          "type": "OpenApiConnection",
-          "inputs": {
-            "parameters": {
-              "folderPath": "/kb-teams",
-              "name": "@concat(formatDateTime(utcNow(), 'yyyyMMdd-HHmmss'), '-', guid(), '.json')",
-              "body": "@string(addProperty(addProperty(addProperty(json('{}'), 'chat', item()), 'messages', body('Get_messages_in_a_chat')?['value']), 'members', body('List_chat_or_channel_members')))"
-            },
-            "host": {
-              "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness",
-              "connection": "shared_onedriveforbusiness",
-              "operationId": "CreateFile"
-            }
-          },
-          "runAfter": { "List_chat_or_channel_members": ["SUCCEEDED", "FAILED"] },
-          "runtimeConfiguration": { "contentTransfer": { "transferMode": "Chunked" } }
-        }
-      },
-      "else": { "actions": {} },
-      "runAfter": { "Get_messages_in_a_chat": ["SUCCEEDED"] }
-    }
-  },
-  "runAfter": { "List_chats": ["SUCCEEDED"] }
-}
-```
-
 **Only 50 chats.** List chats has no pagination, so chats beyond the first 50 are never asked.
 Check once whether it lists your most recently active chats first:
 
@@ -195,6 +127,27 @@ Compose**, whose *Inputs* is the list of chats you want, as JSON:
 ]
 ```
 
+In Code view, the start of the flow then reads:
+
+```json
+{
+  "Compose": {
+    "type": "Compose",
+    "inputs": [
+      { "id": "19:4c5969af2c954774bd042375b046e3e2@thread.v2", "topic": "QuickApp QuickHelp" },
+      { "id": "19:aa..._bb...@unq.gbl.spaces", "topic": null }
+    ],
+    "runAfter": {}
+  },
+  "For_each": {
+    "type": "Foreach",
+    "foreach": "@outputs('Compose')",
+    "actions": { "...": "the same actions as in Code view of every step" },
+    "runAfter": { "Compose": ["SUCCEEDED"] }
+  }
+}
+```
+
 Then point **Apply to each** at the expression `outputs('Compose')`. Everything inside the loop
 stays the same, because each entry has the same `id` and `topic` that a List chats item has.
 Group chat ids and names are in the List chats output. 1:1 chats have no name there, so take
@@ -205,6 +158,167 @@ chat isn't saved until you add it to the list.
 Send a message in any chat, then **Save → Test → Manually**. `/kb-teams` in OneDrive should get one
 `.json` file per chat with messages in the last 4 hours. Open one: it holds `"chat"` (id, topic)
 and `"messages"`, each with `createdDateTime`, `from` and `body`.
+
+### Code view of every step
+
+Each step has a read-only **Code view** tab. It should match that step's entry below: Recurrence
+under `triggers`, and List chats and the loop under `actions`. The loop sits directly under
+List chats, with no second loop inside it.
+
+- The designer numbers the loops, conditions and second Create file you add (`For_each_1`,
+  `Condition_1`, `Create_file_1`, ...), so those names may differ. Only names used inside
+  `body('...')` and `outputs('...')` must match.
+- Without step 3, leave out `List_chat_or_channel_members`. Create file then has no `runAfter`
+  entry, and its `body` is the shorter expression from step 4.
+- Without step 5 (chat files), leave out `Filter_array` and `For_each_1`.
+
+```json
+{
+  "triggers": {
+    "Recurrence": {
+      "type": "Recurrence",
+      "recurrence": { "frequency": "Hour", "interval": 3 }
+    }
+  },
+  "actions": {
+    "List_chats": {
+      "type": "OpenApiConnection",
+      "inputs": {
+        "parameters": { "chatType": "all", "topic": "all" },
+        "host": {
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+          "connection": "shared_teams",
+          "operationId": "GetChats"
+        }
+      },
+      "runAfter": {}
+    },
+    "For_each": {
+      "type": "Foreach",
+      "foreach": "@outputs('List_chats')?['body/value']",
+      "actions": {
+        "Get_messages_in_a_chat": {
+          "type": "OpenApiConnection",
+          "inputs": {
+            "parameters": {
+              "chatId": "@item()?['id']",
+              "$filter": "@concat('lastModifiedDateTime gt ', formatDateTime(addHours(utcNow(), -4), 'yyyy-MM-ddTHH:mm:ssZ'))",
+              "$orderby": "lastModifiedDateTime desc",
+              "$top": "50"
+            },
+            "host": {
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+              "connection": "shared_teams",
+              "operationId": "GetMessagesFromChat"
+            }
+          }
+        },
+        "Condition": {
+          "type": "If",
+          "expression": {
+            "and": [{ "greater": ["@length(body('Get_messages_in_a_chat')?['value'])", 0] }]
+          },
+          "actions": {
+            "List_chat_or_channel_members": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "parameters": { "threadType": "groupchat", "body/recipient": "@item()?['id']" },
+                "host": {
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+                  "connection": "shared_teams",
+                  "operationId": "ListMembers"
+                }
+              }
+            },
+            "Create_file": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "parameters": {
+                  "folderPath": "/kb-teams",
+                  "name": "@concat(formatDateTime(utcNow(), 'yyyyMMdd-HHmmss'), '-', guid(), '.json')",
+                  "body": "@string(addProperty(addProperty(addProperty(json('{}'), 'chat', item()), 'messages', body('Get_messages_in_a_chat')?['value']), 'members', body('List_chat_or_channel_members')))"
+                },
+                "host": {
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness",
+                  "connection": "shared_onedriveforbusiness",
+                  "operationId": "CreateFile"
+                }
+              },
+              "runAfter": { "List_chat_or_channel_members": ["SUCCEEDED", "FAILED"] },
+              "runtimeConfiguration": { "contentTransfer": { "transferMode": "Chunked" } }
+            },
+            "Filter_array": {
+              "type": "Query",
+              "inputs": {
+                "from": "@body('Get_messages_in_a_chat')?['value']",
+                "where": "@greater(length(item()?['attachments']), 0)"
+              },
+              "runAfter": { "Create_file": ["SUCCEEDED"] }
+            },
+            "For_each_1": {
+              "type": "Foreach",
+              "foreach": "@body('Filter_array')",
+              "actions": {
+                "For_each_2": {
+                  "type": "Foreach",
+                  "foreach": "@item()?['attachments']",
+                  "actions": {
+                    "Condition_1": {
+                      "type": "If",
+                      "expression": {
+                        "and": [{ "equals": ["@item()?['contentType']", "reference"] }]
+                      },
+                      "actions": {
+                        "Get_file_content_using_path": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "parameters": {
+                              "dataset": "@join(take(split(item()?['contentUrl'], '/'), 5), '/')",
+                              "path": "@concat('/', join(skip(split(item()?['contentUrl'], '/'), 5), '/'))",
+                              "inferContentType": true
+                            },
+                            "host": {
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_sharepointonline",
+                              "connection": "shared_sharepointonline",
+                              "operationId": "GetFileContentByPath"
+                            }
+                          }
+                        },
+                        "Create_file_1": {
+                          "type": "OpenApiConnection",
+                          "inputs": {
+                            "parameters": {
+                              "folderPath": "/kb-teams/files",
+                              "name": "@concat(item()?['id'], '_', item()?['name'])",
+                              "body": "@body('Get_file_content_using_path')"
+                            },
+                            "host": {
+                              "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness",
+                              "connection": "shared_onedriveforbusiness",
+                              "operationId": "CreateFile"
+                            }
+                          },
+                          "runAfter": { "Get_file_content_using_path": ["SUCCEEDED"] },
+                          "runtimeConfiguration": { "contentTransfer": { "transferMode": "Chunked" } }
+                        }
+                      },
+                      "else": { "actions": {} }
+                    }
+                  }
+                }
+              },
+              "runAfter": { "Filter_array": ["SUCCEEDED"] }
+            }
+          },
+          "else": { "actions": {} },
+          "runAfter": { "Get_messages_in_a_chat": ["SUCCEEDED"] }
+        }
+      },
+      "runAfter": { "List_chats": ["SUCCEEDED"] }
+    }
+  }
+}
+```
 
 ### On the PC
 

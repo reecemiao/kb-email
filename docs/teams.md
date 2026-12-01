@@ -38,8 +38,12 @@ these actions in order. "Expression" means the *fx* box, typed exactly as shown:
       - *Conversation ID*: expression `item()?['id']`
       - *Filter Query*: expression
         `concat('lastModifiedDateTime gt ', formatDateTime(addHours(utcNow(), -4), 'yyyy-MM-ddTHH:mm:ssZ'))`
-      - *Order By*: `lastModifiedDateTime desc`
+      - *Order By*: `lastModifiedDateTime desc` (typed as plain text)
       - *Top*: `50`
+
+      `lastModifiedDateTime` is a field of the chat *messages*, part of the query that is sent to
+      Teams. It doesn't appear in the dynamic-content list, which only offers List chats' fields
+      (the chat's creation and last-update times). Type it, don't pick anything.
 
       Type the expressions; don't pick List chats' `id` from the dynamic-content list. Picking it
       makes the designer wrap the action in a second **For each** over all chats, which runs
@@ -63,7 +67,10 @@ these actions in order. "Expression" means the *fx* box, typed exactly as shown:
         ```
         string(addProperty(addProperty(json('{}'), 'chat', item()), 'messages', body('Get_messages_in_a_chat')?['value']))
         ```
-        If you renamed an action, use its new name, with spaces as `_`.
+        Action names inside `body('...')` use `_` instead of spaces: `body('Get_messages_in_a_chat')`,
+        not `body('Get messages in a chat')`. If you renamed an action, use its new name the same
+        way. In Create file's **Settings → Run after**, tick *Has failed* as well as *Is
+        successful*, so the messages are saved even if the member lookup fails for a chat.
    5. *(Optional, chat files)* Download the files shared in these messages, so kbmail adds them
       to the KB like mail attachments. Still under **True**, after the Create file above:
       1. **Data Operation → Filter array.** *From*: expression
@@ -97,6 +104,74 @@ The flow asks every listed chat for new messages. A chat's `lastUpdatedDateTime`
 can't be used to skip quiet chats: it changes only when the chat is renamed or its members change,
 not when someone posts. Each run costs about two actions per chat, so about 100 per run for 50
 chats. Power Automate limits actions per user per day.
+
+**Check against Code view.** Select the loop and open **Code view** (read-only). With step 3 it
+should read as below; step 5 adds more actions under `Create_file`. The loop sits directly under
+List chats, with no second loop inside it.
+
+```json
+{
+  "type": "Foreach",
+  "foreach": "@outputs('List_chats')?['body/value']",
+  "actions": {
+    "Get_messages_in_a_chat": {
+      "type": "OpenApiConnection",
+      "inputs": {
+        "parameters": {
+          "chatId": "@item()?['id']",
+          "$filter": "@concat('lastModifiedDateTime gt ', formatDateTime(addHours(utcNow(), -4), 'yyyy-MM-ddTHH:mm:ssZ'))",
+          "$orderby": "lastModifiedDateTime desc",
+          "$top": "50"
+        },
+        "host": {
+          "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+          "connection": "shared_teams",
+          "operationId": "GetMessagesFromChat"
+        }
+      }
+    },
+    "Condition": {
+      "type": "If",
+      "expression": {
+        "and": [{ "greater": ["@length(body('Get_messages_in_a_chat')?['value'])", 0] }]
+      },
+      "actions": {
+        "List_chat_or_channel_members": {
+          "type": "OpenApiConnection",
+          "inputs": {
+            "parameters": { "threadType": "groupchat", "body/recipient": "@item()?['id']" },
+            "host": {
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams",
+              "connection": "shared_teams",
+              "operationId": "ListMembers"
+            }
+          }
+        },
+        "Create_file": {
+          "type": "OpenApiConnection",
+          "inputs": {
+            "parameters": {
+              "folderPath": "/kb-teams",
+              "name": "@concat(formatDateTime(utcNow(), 'yyyyMMdd-HHmmss'), '-', guid(), '.json')",
+              "body": "@string(addProperty(addProperty(addProperty(json('{}'), 'chat', item()), 'messages', body('Get_messages_in_a_chat')?['value']), 'members', body('List_chat_or_channel_members')))"
+            },
+            "host": {
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_onedriveforbusiness",
+              "connection": "shared_onedriveforbusiness",
+              "operationId": "CreateFile"
+            }
+          },
+          "runAfter": { "List_chat_or_channel_members": ["SUCCEEDED", "FAILED"] },
+          "runtimeConfiguration": { "contentTransfer": { "transferMode": "Chunked" } }
+        }
+      },
+      "else": { "actions": {} },
+      "runAfter": { "Get_messages_in_a_chat": ["SUCCEEDED"] }
+    }
+  },
+  "runAfter": { "List_chats": ["SUCCEEDED"] }
+}
+```
 
 **Only 50 chats.** List chats has no pagination, so chats beyond the first 50 are never asked.
 Check once whether it lists your most recently active chats first:

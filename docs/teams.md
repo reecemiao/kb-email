@@ -30,18 +30,21 @@ only chats you are a member of, and the files stay in your own OneDrive.
 On https://make.powerautomate.com: **Create → Scheduled cloud flow**, repeat every **3 hours**. Add
 these actions in order. "Expression" means the *fx* box, typed exactly as shown:
 
-1. **Microsoft Teams → List chats.** For *Chat Types* and *Topic*, choose the options that
-   include all chats. Then open the action's **Settings**, turn **Pagination** on and set
-   *Threshold* to `1000`. List chats returns 50 chats per page, so without pagination any chats
-   after the first 50 are never checked.
+1. **Microsoft Teams → List chats.** For *Chat Types* and *Topic*, choose `all`. It returns at
+   most 50 chats and has no pagination setting (see "Only 50 chats" below).
 2. **Apply to each** (in the new designer, **For each**) over the `value` output of List chats.
    Inside it, add:
    1. **Microsoft Teams → Get messages in a chat**
       - *Conversation ID*: expression `item()?['id']`
-      - *Filter Query*: `lastModifiedDateTime gt ` followed by the expression
-        `formatDateTime(addHours(utcNow(), -4), 'yyyy-MM-ddTHH:mm:ssZ')`
+      - *Filter Query*: expression
+        `concat('lastModifiedDateTime gt ', formatDateTime(addHours(utcNow(), -4), 'yyyy-MM-ddTHH:mm:ssZ'))`
       - *Order By*: `lastModifiedDateTime desc`
       - *Top*: `50`
+
+      Type the expressions; don't pick List chats' `id` from the dynamic-content list. Picking it
+      makes the designer wrap the action in a second **For each** over all chats, which runs
+      every chat once per chat (50 × 50 calls). If a second **For each** appears, drag its actions
+      up into the first loop and delete it.
    2. **Control → Condition**: expression `length(body('Get_messages_in_a_chat')?['value'])`
       *is greater than* `0`. This skips chats with no new messages. Add the next two actions
       under **True**:
@@ -90,11 +93,39 @@ these actions in order. "Expression" means the *fx* box, typed exactly as shown:
       step says a file isn't found and its link contains `%20`, wrap `item()?['contentUrl']` in
       `decodeUriComponent(...)` in both expressions.
 
-The flow asks every chat for new messages. A chat's `lastUpdatedDateTime` in List chats can't be
-used to skip quiet chats: it changes only when the chat is renamed or its members change, not when
-someone posts. Each run costs about two actions per chat, and Power Automate limits actions per
-user per day. Roughly, actions per day = 2 × chats × runs per day. With a few hundred chats, run
-every 6 hours with a 7-hour look-back (`-7` instead of `-4`).
+The flow asks every listed chat for new messages. A chat's `lastUpdatedDateTime` in List chats
+can't be used to skip quiet chats: it changes only when the chat is renamed or its members change,
+not when someone posts. Each run costs about two actions per chat, so about 100 per run for 50
+chats. Power Automate limits actions per user per day.
+
+**Only 50 chats.** List chats has no pagination, so chats beyond the first 50 are never asked.
+Check once whether it lists your most recently active chats first:
+
+1. Post a message in a chat you haven't used for weeks. A named group chat is easiest to find.
+2. Run the flow (or a test flow that saves the List chats output to a file). Look at where that
+   chat appears, for example with
+   `(Get-Content <file> -Raw | ConvertFrom-Json).value | Select-Object -First 10 topic, id`.
+
+If it appears at the top, the 50 always include every chat with new messages, unless more than 50
+chats get messages within one look-back window. If it doesn't, or if you only want some chats
+anyway, use a fixed list instead:
+
+**Fixed list of chats (instead of List chats).** Replace step 1 with **Data Operation →
+Compose**, whose *Inputs* is the list of chats you want, as JSON:
+
+```json
+[
+  {"id": "19:4c5969af2c954774bd042375b046e3e2@thread.v2", "topic": "QuickApp QuickHelp"},
+  {"id": "19:aa..._bb...@unq.gbl.spaces", "topic": null}
+]
+```
+
+Then point **Apply to each** at the expression `outputs('Compose')`. Everything inside the loop
+stays the same, because each entry has the same `id` and `topic` that a List chats item has.
+Group chat ids and names are in the List chats output. 1:1 chats have no name there, so take
+their ids from `kbmail teams chats`, which shows who is in each chat once the flow has delivered
+it. The flow then asks only these chats, which costs few actions and has no 50-chat limit. A new
+chat isn't saved until you add it to the list.
 
 Send a message in any chat, then **Save → Test → Manually**. `/kb-teams` in OneDrive should get one
 `.json` file per chat with messages in the last 4 hours. Open one: it holds `"chat"` (id, topic)
@@ -156,16 +187,8 @@ too, e.g. `"Chat with *Ken*"`.
 
 **Keep the other chats out of OneDrive too (optional).** With the setting above, the flow still
 saves every chat and kbmail ignores the rest. To have the flow save only some chats, which also
-saves Power Automate actions, add a filter in the flow:
-
-1. Between List chats and Apply to each, add **Data Operation → Filter array**. *From*: the
-   `value` output of List chats. In advanced mode, enter your chat ids from `kbmail teams chats`:
-   ```
-   @contains(createArray('19:4c5969af...@thread.v2', '19:aa..._bb...@unq.gbl.spaces'), item()?['id'])
-   ```
-2. Point **Apply to each** at the *Body* of the Filter array instead of the `value` of List chats.
-
-New chats are then not saved until you add their ids, so keep `teams.chats` in kbmail as well.
+saves Power Automate actions, use the fixed list of chats described under "Only 50 chats" above.
+Keep `teams.chats` in kbmail as well.
 
 ### Limits
 

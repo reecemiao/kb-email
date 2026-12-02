@@ -242,7 +242,7 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
             lines += ["", "> " + text.replace("\n", "\n> "), ""]
         p = ws.path(WORKDIR, f"{name}.md")
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("\n".join(lines), encoding="utf-8")
+        p.write_text("\n".join(lines), encoding="utf-8", newline="\n")
         state["open"][name] = {
             "ids": [r["id"] for r in chunk],
             "created": now_iso(),

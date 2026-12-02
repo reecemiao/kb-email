@@ -152,7 +152,7 @@ def prepare_select(ws: Workspace, batch_threads: int = 8, log=print) -> list[str
                 lines += ["", redact(compact(text, chars))[0], ""]
         p = ws.path(SELECT_DIR, f"{name}.md")
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("\n".join(lines), encoding="utf-8")
+        p.write_text("\n".join(lines), encoding="utf-8", newline="\n")
         state["open"][name] = {
             "threads": [t[0] for t in chunk],
             "file": ws.rel(p),
@@ -351,7 +351,7 @@ def _convert(ws: Workspace, force: bool, log) -> dict:
             stats["redactions"] += n
         d = ws.path(CONVERT_DIR, tid)
         d.mkdir(parents=True, exist_ok=True)
-        (d / "thread.src.md").write_text(text, encoding="utf-8")
+        (d / "thread.src.md").write_text(text, encoding="utf-8", newline="\n")
         conv[tid] = {
             "signature": sig,
             "converted_at": now_iso(),
@@ -400,7 +400,7 @@ def _render_thread(ws: Workspace, reg: dict, tid: str, e: dict) -> tuple[str, li
     pending = [i for i in e.get("images", []) if not imgs.is_resolved(reg, i)]
     for iid in e.get("images", []):
         text = text.replace(IMG_MARK.format(iid), imgs.render(ws, reg, iid))
-    ws.path(CONVERT_DIR, tid, "thread.md").write_text(text, encoding="utf-8")
+    ws.path(CONVERT_DIR, tid, "thread.md").write_text(text, encoding="utf-8", newline="\n")
     return text, pending
 
 
@@ -508,7 +508,7 @@ def assemble(ws: Workspace, force: bool = False, log=print) -> dict:
         doc = f"# {title}\n\n{GENERATED_MARK}\n\n## Conversation\n\n{_conversation(text)}\n"
         target = ws.path(e["raw_target"])
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(dump_frontmatter(front, doc), encoding="utf-8")
+        target.write_text(dump_frontmatter(front, doc), encoding="utf-8", newline="\n")
         e["rendered"] = short_hash(text)
         e.pop("summary_prefill", None)
         for name in OBSOLETE_WORK_FILES:

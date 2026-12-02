@@ -90,7 +90,7 @@ def process_svgs(ws: Workspace, reg: dict, force: bool = False, log=print) -> di
         if img.get("svg_kind") and not force:
             continue  # already analysed and left for Copilot
         res = svg2mermaid.convert(ws.path(img["file"]).read_bytes(), img["file"].split("/")[-1])
-        digest_path(ws, iid).write_text(res.digest, encoding="utf-8")
+        digest_path(ws, iid).write_text(res.digest, encoding="utf-8", newline="\n")
         embedded = []
         for n, (ext, data) in enumerate(res.rasters, 1):
             for src in img["sources"]:
@@ -99,7 +99,7 @@ def process_svgs(ws: Workspace, reg: dict, force: bool = False, log=print) -> di
                     embedded.append(eid)
         img.update(svg_kind=res.kind, svg_reasons=res.reasons, embedded=embedded, digest=ws.rel(digest_path(ws, iid)))
         if res.is_simple:
-            ws.path(DIR, iid + ".mmd").write_text(res.mermaid + "\n", encoding="utf-8")
+            ws.path(DIR, iid + ".mmd").write_text(res.mermaid + "\n", encoding="utf-8", newline="\n")
             img.update(status="mermaid", description=res.summary, auto=True, resolved=now_iso())
             stats["mermaid"] += 1
         elif res.kind == "icon" or (res.kind == "raster-wrapper" and not embedded):
@@ -202,7 +202,7 @@ def write_review_files(ws: Workspace, reg: dict, vision: bool | None = None) -> 
             "If one is wrong, fix its .mmd and run `kbmail kb assemble`; the raw file is rebuilt with it.",
             "",
         ]
-    ws.path(DIR, "REVIEW.md").write_text("\n".join(lines), encoding="utf-8")
+    ws.path(DIR, "REVIEW.md").write_text("\n".join(lines), encoding="utf-8", newline="\n")
     return {"pending": len(entries), "svg": len(svgs)}
 
 

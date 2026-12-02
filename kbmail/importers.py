@@ -70,7 +70,7 @@ def import_eml(ws: Workspace, paths: list[str], force: bool = False, log=print) 
         html_text = html_part.get_content() if html_part is not None else ""
         if html_part is not None:
             files_dir.mkdir(parents=True, exist_ok=True)
-            (files_dir / "body.html").write_text(html_part.get_content(), encoding="utf-8")
+            (files_dir / "body.html").write_text(html_part.get_content(), encoding="utf-8", newline="\n")
             meta["html_file"] = ws.rel(files_dir / "body.html")
             if body_part is html_part:
                 body = re.sub(r"<[^>]+>", " ", body)

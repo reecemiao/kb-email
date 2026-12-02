@@ -100,7 +100,7 @@ def workspace_lock(ws: Workspace, command: str, wait: float | None = None, poll:
             time.sleep(poll)
         try:
             ws.path(HOLDER).write_text(
-                json.dumps({"command": command, "pid": os.getpid(), "since": now_iso()}), encoding="utf-8"
+                json.dumps({"command": command, "pid": os.getpid(), "since": now_iso()}), encoding="utf-8", newline="\n"
             )
         except OSError:
             pass

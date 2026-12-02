@@ -139,7 +139,7 @@ def discover(ws: Workspace, max_threads: int | None = None, preview: int | None 
         digest[tid] = n
     p = ws.path(DIGEST)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("\n".join(lines), encoding="utf-8")
+    p.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     ws.save_json(STATE, {"created": now_iso(), "threads": digest, "proposals": []})
     ws.record_run("areas_discover", threads=len(picked), candidates=len(candidates))
     log(
@@ -339,7 +339,7 @@ def pick(
         p = ws.path(CONFIG_NAME)
         text = replace_areas_block(p.read_text(encoding="utf-8") if p.exists() else "", new)
         tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(text, encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8", newline="\n")
         os.replace(tmp, p)
         ws._config = None
         ws.record_run("areas_pick", picked=len(chosen), areas=len(new))

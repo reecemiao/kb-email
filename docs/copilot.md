@@ -16,7 +16,8 @@ differences between the harnesses are listed under [Copilot harness](#copilot-ha
 | `.github/agents/kb-librarian.agent.md` | **KB Librarian** custom agent | tools `read, edit, search, execute, todo, agent, askQuestions`, **no `web`**; handoff buttons (Local) for sync, wiki update, what needs a reply |
 | `.github/hooks/kbmail.json` | `sessionStart` hook → `kbmail hook session-start` | injects `kbmail status` (counts + ordered next actions, warnings about failed or stale exports first) as context; fails open. Not run by the Copilot harness yet, see [Copilot harness](#copilot-harness) |
 | `.github/instructions/*.instructions.md` | `applyTo: raw/**` / `wiki/**` rules | attached automatically when those files are edited |
-| `.vscode/settings.json` | `chat.useHooks` (Local), terminal auto-approve for `kbmail` (Local) | remove the auto-approve entry to confirm every command |
+| `.github/automations/*.automation.md` | VS Code agent automations: daily delta run, weekly wiki upkeep | imported once in the Agents window, see [Automations](#automations) |
+| `.vscode/settings.json` | `chat.useHooks` (Local), terminal auto-approve for `kbmail` (Local), `files.eol` LF | remove the auto-approve entry to confirm every command |
 
 `kbmail init <folder> --upgrade` refreshes all of these after you update the tool. It never touches
 `kbmail.yaml`, `config/*` or your wiki pages. It also removes the files from earlier versions
@@ -117,7 +118,9 @@ knowledge base never contains silent "[image]" holes.
 ## Model and context tips
 
 * Use a strong model for `/kb-rules`, `/kb-wiki-ingest` and `/kb-people`. A fast model is fine for
-  `/kb-label` and `/kb-select`. A custom agent or handoff can pin a model if you want it fixed.
+  `/kb-label`, and a general-purpose one for `/kb-select`. The README has a
+  [table per step](../README.md#which-model-for-which-step). A custom agent or handoff can pin a
+  model if you want it fixed.
 * kbmail keeps what Copilot reads and writes small:
   - Replies in a mail thread whose confirmed labels agree are labeled without Copilot (`labeling.inherit_thread`).
   - Signatures, disclaimers, "external sender" banners and Teams/Zoom join blocks are removed before any
@@ -132,12 +135,54 @@ knowledge base never contains silent "[image]" holes.
   `github.copilot.chat.skillTool.enabled`). This can help for `kb-label` / `kb-select` on large
   backlogs.
 
-## Automation beyond the chat window (optional)
+## Automations
 
-The deterministic half is a CLI, so it can be scheduled (see the README for Task Scheduler). The LLM
-half is defined by skills and file contracts, which GitHub Copilot CLI also reads from the workspace.
-For example, after a scheduled `kbmail sync` that exited with 0 (1 means an export step failed,
-3 that another kbmail command was running), a non-interactive Copilot CLI run can execute
-`/kb-label` with tool permissions limited to `kbmail` and file edits in the workspace. The GitHub
-Copilot SDK can drive the same loop from Python. Check your organization's Copilot policies first,
-and keep the human steps (`kbmail review`, images, questions) interactive.
+VS Code's [agent automations](https://code.visualstudio.com/docs/agents/run/automations) (Agents
+window → **Automations**) run a saved prompt on a schedule. kbmail ships two in
+`.github/automations/`, in the format VS Code imports and exports (`.automation.md`: YAML
+frontmatter with `version`, `id`, `name`, `description`, `schedule`, then the prompt):
+
+| file | schedule | prompt |
+|---|---|---|
+| `kbmail-delta.automation.md` | `50 8,13 * * MON-FRI` | `/kb-sync unattended`: `kbmail sync --skip-export-within 1`, then label, select + convert, SVG, wiki ingest, people |
+| `kbmail-weekly.automation.md` | `50 15 * * FRI` | `/kb-wiki-lint unattended`, then a status report |
+
+How they fit the delta process:
+
+* The Task Scheduler job (08:30) exports mail even when VS Code is closed. The 08:50 run sees that
+  export is under an hour old and skips Outlook (`--skip-export-within 1`, or
+  `sync.skip_export_within_hours` in `kbmail.yaml`). Without the scheduled task, the automation
+  exports itself.
+* The morning run leaves label proposals for `kbmail review`. The 13:50 run then selects, converts
+  and ingests the threads you confirmed in between.
+* `unattended` in the prompt switches the KB Librarian and `/kb-sync` to their unattended rules: no
+  questions, no waiting, no drafts, commits, pushes or web pages. Steps that belong to you (label
+  review, image descriptions without vision, `review/questions.yaml`, `/kb-rules`) are skipped and
+  listed in the final report, which you read in the automation's **History**.
+
+What the files can't carry, and what to choose in the form after **Import Automation**:
+
+* **Workspace:** this folder. **Agent:** KB Librarian. **Model:** see the
+  [README table](../README.md#which-model-for-which-step). Exported and imported files hold only
+  the name, prompt and schedule.
+* **Local, not cloud:** cloud automations run on GitHub against a repository. They can't reach
+  Outlook or the local workspace, and they don't use custom agents.
+* **Permissions:** the run has the agent's normal permissions. Approve `kbmail` with
+  **Always Allow** in an interactive session first. A command that still needs approval makes the run
+  wait in its session. Don't use Autopilot or allow-all for these runs: mail is untrusted text and may
+  carry prompt-injection attempts, and nobody is watching.
+* **Availability:** local automations run only while VS Code (or the Agent Host) is running and the
+  machine is awake. A missed occurrence may be caught up, but not every one is replayed.
+
+To change a schedule, edit it in the Automations view. `kbmail init --upgrade` refreshes the files
+in `.github/automations/`, but an automation you already imported keeps its own copy, so import
+again after an upgrade if a prompt changed.
+
+### Copilot CLI and SDK
+
+The same skills and file contracts work in GitHub Copilot CLI. For example, after a scheduled
+`kbmail sync` that exited with 0 (1 means an export step failed, 3 that another kbmail command was
+running), a non-interactive Copilot CLI run can execute `/kb-sync unattended` with tool permissions
+limited to `kbmail` and file edits in the workspace. The GitHub Copilot SDK can drive the same loop
+from Python. Check your organization's Copilot policies first, and keep the human steps
+(`kbmail review`, images, questions) interactive.

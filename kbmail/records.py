@@ -81,7 +81,7 @@ def write_message(ws: Workspace, meta: dict, body: str) -> Path:
     md, _ = message_paths(ws, meta)
     md.parent.mkdir(parents=True, exist_ok=True)
     meta["path"] = ws.rel(md)
-    md.write_text(dump_frontmatter(meta, body), encoding="utf-8")
+    md.write_text(dump_frontmatter(meta, body), encoding="utf-8", newline="\n")
     return md
 
 
@@ -124,7 +124,7 @@ class JsonlIndex:
         p = self.ws.path(self.rel)
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
-        with tmp.open("w", encoding="utf-8") as f:
+        with tmp.open("w", encoding="utf-8", newline="\n") as f:
             for rec in self.all():
                 f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
         os.replace(tmp, p)

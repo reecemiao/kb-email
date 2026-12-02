@@ -193,6 +193,18 @@ def resolve_folders(
     return out
 
 
+def folder_label(folder, kind: str) -> str:
+    """`email folder "Inbox\\Projects" [me@contoso.com]` for progress logs.
+
+    FolderPath is `\\\\<store>\\<path>`; show the path inside the store (Name alone is ambiguous
+    for subfolders like "Archive") and the store, which tells shared/secondary mailboxes apart.
+    """
+    fpath = _safe(lambda: folder.FolderPath, "") or ""
+    store, _, inner = fpath.lstrip("\\").partition("\\")
+    name = inner or _safe(lambda: folder.Name, "") or fpath
+    return f'{kind} folder "{name}"' + (f" [{store}]" if store else "")
+
+
 # ---------------------------------------------------------------- mail export
 
 
@@ -321,6 +333,8 @@ def export_mail(
             since = parse_dt(fstate["last_received"]) - timedelta(hours=o["overlap_hours"])
         else:
             since = now - timedelta(days=o["days"])
+        label = folder_label(folder, "email")
+        log(f"Exporting {label} (since {since:%Y-%m-%d %H:%M}) …")
         items = folder.Items
         items.Sort("[ReceivedTime]", True)
         item = items.GetFirst()
@@ -339,7 +353,7 @@ def export_mail(
                 newest = rt
             if n_new and n_new % 100 == 0:
                 index.save()
-                log(f"  … {n_new} exported from {fpath}")
+                log(f"  … {n_new} emails exported from {label}")
             item = items.GetNext()
         state["folders"][fpath] = {
             "last_received": newest.isoformat() if newest else fstate.get("last_received"),
@@ -351,7 +365,7 @@ def export_mail(
         summary["exported"] += n_new
         summary["skipped_existing"] += n_seen - n_new - n_notices
         skipped = f", {n_notices} meeting response(s)/cancellation(s) without a comment skipped" if n_notices else ""
-        log(f"{fpath}: {n_new} new / {n_seen} in window (since {since:%Y-%m-%d %H:%M}){skipped}")
+        log(f"Done {label}: {n_new} new email(s) / {n_seen} in window{skipped}")
     index.save()
     ws.save_json(EXPORT_STATE, state)
     ws.record_run("export_mail", exported=summary["exported"], skipped_notices=summary["skipped_notices"])
@@ -415,7 +429,10 @@ def export_calendar(ws: Workspace, days: int | None = None, future_days: int | N
     else:
         start = now - timedelta(days=o["days"] if days is None else days)
     end = now + timedelta(days=future_days)
-    items = ns.GetDefaultFolder(9).Items
+    cal = ns.GetDefaultFolder(9)
+    label = folder_label(cal, "calendar")
+    log(f"Exporting {label} (events {start:%Y-%m-%d} to {end:%Y-%m-%d}) …")
+    items = cal.Items
     items.Sort("[Start]")
     items.IncludeRecurrences = True
     restricted, item = _calendar_window(items, start, end)
@@ -469,7 +486,7 @@ def export_calendar(ws: Workspace, days: int | None = None, future_days: int | N
         item = restricted.GetNext()
     index.save()
     ws.record_run("export_calendar", events=n, window_start=start.isoformat(), window_end=end.isoformat())
-    log(f"Calendar: {n} events between {start:%Y-%m-%d} and {end:%Y-%m-%d}")
+    log(f"Done {label}: {n} event(s) between {start:%Y-%m-%d} and {end:%Y-%m-%d}")
     return {"events": n}
 
 

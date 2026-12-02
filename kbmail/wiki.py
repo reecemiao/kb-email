@@ -75,7 +75,9 @@ def _raw_import(ws: Workspace, log) -> int:
         if ws.cfg("privacy.redact", True):
             text, _ = redact(text, ws.cfg("privacy.extra_patterns", []))
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(dump_frontmatter({"source_file": f.name, "imported": now_iso()}, text), encoding="utf-8")
+        out.write_text(
+            dump_frontmatter({"source_file": f.name, "imported": now_iso()}, text), encoding="utf-8", newline="\n"
+        )
         done = ws.path("raw/inbox/_imported")
         done.mkdir(exist_ok=True)
         f.replace(done / f.name)
@@ -164,7 +166,7 @@ def write_queue(ws: Workspace, max_diff_lines: int = 250, log=print) -> dict:
         lines.append(f"- `{rel}` cited by: {', '.join(_citing_pages(ws, rel)) or 'none'}")
     p = ws.path(QUEUE)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     counts = {k: len(v) for k, v in q.items()}
     log(f"Wiki queue: {counts} -> {QUEUE}")
     return counts
@@ -178,7 +180,7 @@ def mark(ws: Workspace, paths: list[str], all_queued: bool = False, log=print) -
     n = 0
     audit = ws.path(AUDIT)
     audit.parent.mkdir(parents=True, exist_ok=True)
-    with audit.open("a", encoding="utf-8") as log_f:
+    with audit.open("a", encoding="utf-8", newline="\n") as log_f:
         for rel in paths:
             rel = rel.replace("\\", "/").lstrip("./")
             f = ws.path(rel)
@@ -361,7 +363,7 @@ def lint(ws: Workspace, log=print) -> dict:
         lines += [f"## {kind} ({len(items)})", "", *[f"- {i}" for i in items[:300]], ""]
     p = ws.path(LINT)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("\n".join(lines), encoding="utf-8")
+    p.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     counts = {k: len(v) for k, v in issues.items()}
     ws.record_run("wiki_lint", **counts)
     log(f"Lint: {counts} -> {LINT}")

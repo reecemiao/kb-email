@@ -294,7 +294,7 @@ def export_item(
         html = _safe(lambda: item.HTMLBody, "") or ""
         if html:
             files_dir.mkdir(parents=True, exist_ok=True)
-            (files_dir / "body.html").write_text(html, encoding="utf-8")
+            (files_dir / "body.html").write_text(html, encoding="utf-8", newline="\n")
             meta["html_file"] = ws.rel(files_dir / "body.html")
     meta["attachments"] = (
         _save_attachments(ws, item, files_dir, html, int(o["attachment_max_mb"] * 1_000_000))
@@ -480,7 +480,7 @@ def export_calendar(ws: Workspace, days: int | None = None, future_days: int | N
         p = d / f"{st.strftime('%Y%m%d-%H%M')}_{eid}_{slugify(meta['subject'], 40)}.md"
         meta["path"] = ws.rel(p)
         meta["date"] = meta["start"]
-        p.write_text(dump_frontmatter(meta, body), encoding="utf-8")
+        p.write_text(dump_frontmatter(meta, body), encoding="utf-8", newline="\n")
         index.upsert(meta)
         n += 1
         item = restricted.GetNext()

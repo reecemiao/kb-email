@@ -148,3 +148,44 @@ def test_fresh_clone_rebuilds_work_files_and_images(populated):
     assert stats["converted"] >= 1
     assert any(ws.path("work/convert").rglob("thread.src.md"))
     assert all(ws.path(img["file"]).exists() for img in images.load(ws).values())
+
+
+def test_init_writes_lf_even_from_crlf_templates(tmp_path, monkeypatch):
+    # A Windows clone of kbmail with core.autocrlf=true has CRLF templates; the workspace must not.
+    from kbmail import workspace
+
+    tpl = tmp_path / "tpl"
+    shutil.copytree(workspace.TEMPLATE_DIR, tpl)
+    for f in tpl.rglob("*"):
+        if f.is_file():
+            f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    monkeypatch.setattr(workspace, "TEMPLATE_DIR", tpl)
+    target = tmp_path / "kb"
+    init_workspace(target)
+    files = [f for f in target.rglob("*") if f.is_file()]
+    assert {".githooks/pre-commit", ".gitattributes", ".vscode/settings.json"} <= {
+        f.relative_to(target).as_posix() for f in files
+    }
+    assert [f for f in files if b"\r\n" in f.read_bytes()] == []
+    assert "eol=lf" in (target / ".gitattributes").read_text(encoding="utf-8")
+    assert (target / ".github/automations/kbmail-delta.automation.md").is_file()
+
+
+def test_git_eol_converts_crlf_text_and_leaves_binaries(populated):
+    ws = populated
+    page = ws.path("wiki/crlf-page.md")
+    page.write_bytes(b"# Page\r\nline\r\n")
+    png = ws.path("wiki/pic.png")
+    png.write_bytes(b"\x89PNG\r\n\x1a\n\0\r\n")
+    msgs = []
+    assert gitops.check(ws, log=msgs.append) == 0
+    assert any("1 file(s) have Windows line endings" in m for m in msgs)
+
+    assert gitops.eol(ws, log=quiet) == 0
+    assert page.read_bytes() == b"# Page\nline\n"
+    assert png.read_bytes() == b"\x89PNG\r\n\x1a\n\0\r\n"
+    msgs.clear()
+    assert gitops.check(ws, log=msgs.append) == 0
+    assert not any("Windows line endings" in m for m in msgs)
+    out = subprocess.run(["git", "-C", str(ws.root), "add", "-A"], capture_output=True, text=True, check=True).stderr
+    assert "CRLF" not in out

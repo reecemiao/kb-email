@@ -1,7 +1,9 @@
 # >>> kbmail managed (refreshed by `kbmail init --upgrade`; put your own rules outside this block) >>>
-# Store text with LF in the repo; check out with the platform's line endings.
-# kbmail hashes raw/ files ignoring line endings, so clones on Windows and macOS/Linux agree.
-* text=auto
+# Text is LF everywhere: in the repo and in the working copy, on Windows too. kbmail writes LF and
+# .vscode/settings.json sets files.eol to LF, so `git add` has nothing to convert and stays quiet
+# ("CRLF will be replaced by LF" warnings came from files written with Windows line endings;
+# `kbmail git eol` converts those). This applies whatever core.autocrlf is set to.
+* text=auto eol=lf
 *.png binary
 *.jpg binary
 *.jpeg binary

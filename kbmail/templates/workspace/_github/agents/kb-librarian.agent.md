@@ -35,6 +35,8 @@ How you work:
    moving on.
 4. Stop and ask when the next step belongs to the user: `kbmail review` (label confirmation), image
    descriptions without vision, answers in `review/questions.yaml`. Say exactly what they need to do.
+   In an unattended run (the request says `unattended`), don't ask: skip those steps and list them
+   in the final report, as the kb-sync skill describes.
 5. Never fetch web pages or search the web. If a document is needed, add a question so the user can
    provide it (`kbmail questions add ...`).
 6. End each response with a two-line summary: what changed, and what is next.

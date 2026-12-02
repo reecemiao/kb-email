@@ -247,4 +247,4 @@ def _write_digest(ws: Workspace, people: dict, me: set[str]) -> None:
         )
     p = ws.path(DIGEST)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")

@@ -82,9 +82,10 @@ AGENTS.md                   always-on agent instructions (folder contract, priva
 .github/agents/             kb-librarian.agent.md (tools without web, handoffs)
 .github/hooks/kbmail.json   sessionStart -> `kbmail hook session-start` (status as context)
 .github/instructions/       raw.instructions.md, wiki.instructions.md (applyTo globs)
-.vscode/settings.json       Local harness: hooks on, auto-approves `kbmail` terminal commands
+.github/automations/        VS Code agent automations to import (daily delta, weekly wiki lint)
+.vscode/settings.json       Local harness: hooks on, auto-approves `kbmail` terminal commands; LF line endings
 README.md                   workspace guide, incl. version control (what is tracked and why)
-.gitignore, .gitattributes  kbmail-managed block (refreshed on upgrade) + your own rules
+.gitignore, .gitattributes  kbmail-managed block (refreshed on upgrade) + your own rules; text is LF (eol=lf)
 .githooks/pre-commit        `kbmail git check --staged` (enable: `kbmail git setup`)
 ```
 

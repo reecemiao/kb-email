@@ -21,10 +21,10 @@ Commands that change state wait for each other, so never run two kbmail commands
 |---|---|
 | `kbmail status [--json]` | counts, last runs, and the ordered "Next" list |
 | `kbmail config show [prefix]` | effective settings, their source (default / kbmail.yaml / environment) and variable name |
-| `kbmail sync [--no-export]` | delta run of every deterministic step, then status |
+| `kbmail sync [--no-export] [--skip-export-within HOURS]` | delta run of every deterministic step, then status; `--skip-export-within` skips Outlook when the last export is more recent |
 | `kbmail hook session-start` | JSON status context for the session-start hook (used by `.github/hooks/kbmail.json`) |
 | `kbmail init [path] [--upgrade]` | create a workspace, or refresh skills/agents/schema in it |
-| `kbmail git setup` / `kbmail git check [--staged]` | git init + pre-commit check / list problems (raw exports, tokens, secrets) before a commit |
+| `kbmail git setup` / `kbmail git check [--staged]` / `kbmail git eol` | git init + pre-commit check / list problems (raw exports, tokens, secrets) before a commit / convert CRLF to LF in tracked text files |
 
 ## Getting mail in
 

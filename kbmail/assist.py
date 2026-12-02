@@ -169,7 +169,7 @@ def triage(ws: Workspace, days: int | None = None, log=print) -> dict:
         )
     p = ws.path("work/triage/TRIAGE.md")
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     ws.record_run("triage", need_reply=len(need_reply), follow_up=len(follow_up), meetings=len(meetings))
     log(f"Triage: {len(need_reply)} need reply, {len(follow_up)} follow-up, {len(meetings)} meeting(s) -> {ws.rel(p)}")
     return {"need_reply": need_reply, "follow_up": follow_up, "meetings": meetings}
@@ -200,6 +200,6 @@ def style_samples(ws: Workspace, n: int = 40, log=print) -> str:
             break
     p = ws.path("work/style/SAMPLES.md")
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("\n".join(lines), encoding="utf-8")
+    p.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     log(f"Wrote {kept} sample(s) to {ws.rel(p)}. Next: /kb-style.")
     return ws.rel(p)

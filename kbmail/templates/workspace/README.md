@@ -70,6 +70,12 @@ git commit -m "Knowledge base snapshot"
 git push -u origin main
 ```
 
+If `git add` prints `warning: in the working copy of '…', CRLF will be replaced by LF the next time
+Git touches it`, the files were written with Windows line endings (by an older kbmail, or by an
+editor). Nothing is wrong with them, but `kbmail git eol` converts them to LF, and the warnings stop.
+After `kbmail init . --upgrade`, `.gitattributes` keeps text LF in the working copy too, and
+`.vscode/settings.json` makes VS Code save new files with LF.
+
 The pre-commit hook runs `kbmail git check --staged`. It blocks commits that contain raw exports,
 tokens, `.env`, extracted images, files over 5 MB, or text that still looks like a password, API
 key or token. If it is a false positive, edit the text, or bypass once with
@@ -86,6 +92,22 @@ git push
 ```
 
 Review `git diff wiki/` before committing to see exactly what Copilot changed in the knowledge base.
+
+## Automations (VS Code Agents window)
+
+`.github/automations/` holds two VS Code agent automations. They run the Copilot half of the delta
+process on a schedule, so the queues are worked through before you open the chat:
+
+| file | when | what |
+|---|---|---|
+| `kbmail-delta.automation.md` | weekdays 08:50 and 13:50 | `kbmail sync`, then label proposals, KB selection, SVGs, wiki ingest, people |
+| `kbmail-weekly.automation.md` | Fridays 15:50 | wiki lint and self-healing, status report |
+
+Import each one in the Agents window: **Automations** → **Import Automation** (or drag the file onto
+the view). Then pick this folder as the workspace, the **KB Librarian** agent and a model, and
+enable it. Both run `unattended`: they never ask questions, and leave label review, images,
+questions and rule refreshes for you. Read the report in the automation's **History**. See the
+kbmail repository's `docs/copilot.md` for permissions and limits.
 
 ### Another machine, or restoring from GitHub
 

@@ -42,3 +42,27 @@ def test_status_warns_about_a_stale_export(ws, monkeypatch):
 
     monkeypatch.setenv("KBMAIL_SYNC__WARN_AFTER_DAYS", "0")  # 0 turns the warning off
     assert not any(a.startswith("WARNING") for a in collect(Workspace(ws.root))["next"])
+
+
+def test_skip_export_within_hours_reuses_a_fresh_export(ws, monkeypatch, capsys):
+    # A VS Code automation right after the scheduled sync shouldn't ask Outlook again.
+    calls = []
+    monkeypatch.setattr(outlook, "export_mail", lambda ws, **kw: calls.append("mail") or {})
+    monkeypatch.setattr(outlook, "export_calendar", lambda ws, **kw: 0)
+    recent = (datetime.now().astimezone() - timedelta(minutes=20)).replace(microsecond=0).isoformat()
+    ws.save_json("state/runs.json", {"export_mail": {"last_run": recent, "exported": 3}})
+
+    assert main(["-w", str(ws.root), "sync", "--skip-export-within", "1"]) == 0
+    assert calls == []
+    assert "export skipped" in capsys.readouterr().out
+
+    assert main(["-w", str(ws.root), "sync", "--skip-export-within", "0.25"]) == 0  # 20 min > 15 min
+    assert calls == ["mail"]
+
+    monkeypatch.setenv("KBMAIL_SYNC__SKIP_EXPORT_WITHIN_HOURS", "1")
+    calls.clear()
+    assert _sync(ws) == 0  # the setting alone; export_mail was faked, so the old timestamp still holds
+    assert calls == []
+    assert _sync(ws) == 0 and calls == []
+    assert main(["-w", str(ws.root), "sync", "--skip-export-within", "0"]) == 0  # flag beats setting
+    assert calls == ["mail"]

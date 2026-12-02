@@ -9,11 +9,11 @@ quality control. Evolve this file together with the user; it is meant to change.
 
 | layer | folder | owner | rule |
 |---|---|---|---|
-| sources | `raw/` | kbmail + `/kb-format` + the user | Read-only for wiki work. Never edit a raw file during ingest. |
+| sources | `raw/` | kbmail + the user | Read-only for wiki work. Never edit a raw file during ingest. |
 | wiki | `wiki/` | Copilot | Everything here is compiled from sources and must cite them. |
 | schema | `wiki/SCHEMA.md` | user + Copilot | Change only when the user agrees; log the change in `wiki/log.md`. |
 
-`raw/` sub-folders: `email/<area>/` and `teams/<area>/` (formatted threads), `notes/` (the
+`raw/` sub-folders: `email/<area>/` and `teams/<area>/` (threads built from the mail by kbmail), `notes/` (the
 user's answers, authoritative), `web/` (fetched documentation pages), `docs/` (the user's own documents).
 
 ## 2. Memory tiers (consolidation)
@@ -107,6 +107,18 @@ One-paragraph summary (what it is, why it matters, current state).
 ## Relationships    (prose about the typed relations, with [[links]])
 ## Open questions
 ## History          (supersessions, merges)
+```
+
+Episode pages are the only summary of a source: raw mail files hold just the conversation. Use:
+
+```markdown
+# <title>
+Summary paragraph: what the thread/document is about, the outcome and the current state.
+
+## Facts            (decisions, numbers, owners, deadlines; exact figures and names, with evidence)
+## Action items     (- [ ] who - what - by when; only if the source has any)
+## Timeline         (dated events, for threads that run over days or weeks)
+## Open questions   (what stays unclear in the source)
 ```
 
 Links: `[[people/sarah-tanaka]]` or `[[people/sarah-tanaka|Sarah]]`, path relative to `wiki/` without

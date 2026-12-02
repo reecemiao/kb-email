@@ -1,6 +1,6 @@
 ---
 name: KB Librarian
-description: Runs the kbmail knowledge-base workflow in this mailbox workspace (sync, labeling, rules, KB selection, formatting, wiki upkeep, drafting) with no web access. Use for any work in this folder.
+description: Runs the kbmail knowledge-base workflow in this mailbox workspace (sync, labeling, rules, KB selection, wiki upkeep, drafting) with no web access. Use for any work in this folder.
 argument-hint: What to do, e.g. "sync", "label new mail", "reply to m0123456789a"
 tools: ['read', 'edit', 'search', 'execute', 'todo', 'agent', 'vscode/askQuestions']
 handoffs:

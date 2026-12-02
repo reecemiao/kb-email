@@ -236,8 +236,8 @@ def cmd_kb(args):
         "prepare": lambda: kb.prepare_select(ws, ws.opt(args.batch_threads, "kb.select_batch_threads")),
         "import": lambda: kb.import_select(ws),
         "convert": lambda: kb.convert(ws, force=args.force),
-        "queue": lambda: kb.write_queue(ws),
-        "assemble": lambda: kb.assemble(ws),
+        "assemble": lambda: kb.assemble(ws, force=args.force),
+        "queue": lambda: kb.assemble(ws),  # name used by earlier versions
         "status": lambda: print(kb.status(ws)),
     }[args.action]()
 
@@ -248,14 +248,14 @@ def cmd_images(args):
     ws = _ws(args)
     if args.action == "import":
         images.import_descriptions(ws)
-        from kbmail.kb import write_queue
+        from kbmail.kb import assemble
 
-        write_queue(ws)
+        assemble(ws)
     elif args.action == "describe":
         images.interactive_describe(ws)
-        from kbmail.kb import write_queue
+        from kbmail.kb import assemble
 
-        write_queue(ws)
+        assemble(ws)
     elif args.action == "review":
         print(images.write_review_files(ws, images.load(ws)))
     elif args.action == "svg":
@@ -263,9 +263,9 @@ def cmd_images(args):
         images.process_svgs(ws, reg, force=args.force)
         images.save(ws, reg)
         images.write_review_files(ws, reg)
-        from kbmail.kb import write_queue
+        from kbmail.kb import assemble
 
-        write_queue(ws)
+        assemble(ws)
     else:
         print(images.counts(ws))
 
@@ -629,7 +629,12 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("kb", help="knowledge-base selection and conversion")
     s.add_argument("action", choices=["prepare", "import", "convert", "queue", "assemble", "status"])
     s.add_argument("--batch-threads", type=int, help="threads per batch (default: kb.select_batch_threads)")
-    s.add_argument("--force", action="store_true")
+    s.add_argument(
+        "--force",
+        action="store_true",
+        help="(convert) reconvert unchanged threads; (assemble) rebuild every raw file, "
+        "dropping summaries written by /kb-format in earlier versions",
+    )
     s.set_defaults(func=cmd_kb)
 
     s = sub.add_parser("images", help="image descriptions (vision-off workflow)")

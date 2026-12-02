@@ -27,7 +27,7 @@ def collect(ws: Workspace) -> dict:
     q = questions.counts(ws)
     kbs = kb.status(ws)
     conv = ws.load_json(kb.CONVERTED, {})
-    unformatted = sum(1 for e in conv.values() if not kb.is_formatted(ws, e))
+    unassembled = sum(1 for e in conv.values() if not kb.is_assembled(ws, e))
     wq = wiki.status(ws)
     all_runs = ws.load_json("state/runs.json", {})
     runs = {k: v.get("last_run") for k, v in all_runs.items() if not k.startswith("_")}
@@ -45,7 +45,7 @@ def collect(ws: Workspace) -> dict:
         "kb": kbs,
         "kb_select_open": len(sel_batches),
         "kb_select_results_ready": sel_results,
-        "unformatted_threads": unformatted,
+        "unassembled_threads": unassembled,
         "images": img,
         "images_pending": img_pending,
         "svg_pending": svg_pending,
@@ -134,10 +134,8 @@ def next_actions(ws: Workspace, s: dict) -> list[str]:
         )
     if s["questions"].get("answered"):
         out.append("Ingest answered questions: `kbmail questions ingest`.")
-    if s["unformatted_threads"]:
-        out.append(
-            f"Copilot: run `/kb-format` ({s['unformatted_threads']} converted thread(s); see work/convert/QUEUE.md)."
-        )
+    if s["unassembled_threads"] and not (s["images_pending"] or s["svg_pending"]):
+        out.append(f"Run `kbmail kb assemble` ({s['unassembled_threads']} converted thread(s) without a raw file).")
     w = s["wiki"]
     if w["queue_new"] or w["queue_changed"] or w["queue_deleted"]:
         out.append(
@@ -157,7 +155,7 @@ def hook_context(ws: Workspace) -> str:
         f"- messages {s['messages']}, calendar events {s['calendar_events']}, unlabeled {s['unlabeled']}, "
         f"labels {s['labels'] or '-'}",
         f"- rules: {'refresh DUE, ' if s['rules_due'] else ''}{s['rules_why']}",
-        f"- KB: {s['kb']}; unformatted threads {s['unformatted_threads']}; images pending {s['images_pending']}, "
+        f"- KB: {s['kb']}; waiting for a raw file {s['unassembled_threads']}; images pending {s['images_pending']}, "
         f"SVGs for /kb-svg {s['svg_pending']}; questions {s['questions'] or '-'}",
         f"- wiki: {s['wiki']}",
         f"- copilot.vision: {str(bool(ws.cfg('copilot.vision'))).lower()}",
@@ -174,7 +172,7 @@ def print_status(ws: Workspace, log=print) -> dict:
     log(f"Messages: {s['messages']}  calendar events: {s['calendar_events']}  unlabeled: {s['unlabeled']}")
     log(f"Labels: {s['labels'] or '-'}")
     log(f"Rules: {'DUE - ' if s['rules_due'] else ''}{s['rules_why']}")
-    log(f"KB: {s['kb']}  unformatted: {s['unformatted_threads']}")
+    log(f"KB: {s['kb']}  waiting for a raw file: {s['unassembled_threads']}")
     log(f"Images: {s['images'] or '-'}  questions: {s['questions'] or '-'}")
     log(f"Wiki: {s['wiki']}")
     log("\nNext:")

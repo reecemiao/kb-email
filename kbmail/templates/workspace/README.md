@@ -12,7 +12,7 @@ This file is refreshed by `kbmail init --upgrade`.
 | folder | what | in git? |
 |---|---|---|
 | `wiki/` | the knowledge base (pages, `index.md`, `log.md`, `SCHEMA.md`) | yes |
-| `raw/` | formatted sources the wiki is compiled from (`email/`, `teams/`, `notes/`, `web/`, `docs/`) | yes (except `raw/inbox/`) |
+| `raw/` | sources the wiki is compiled from (`email/`, `teams/`, `notes/`, `web/`, `docs/`) | yes (except `raw/inbox/`) |
 | `config/` | labeling rules, rules journal, people overrides | yes |
 | `kbmail.yaml` | settings | yes |
 | `AGENTS.md`, `.github/`, `.vscode/`, `.githooks/` | Copilot instructions, skills, agent, hook, editor settings, git hook | yes |
@@ -56,7 +56,7 @@ token), `state/index.jsonl` and the other export-bound state, `raw/inbox/` origi
 files extracted from mail.
 
 The `.gitignore` and `.gitattributes` content between the `kbmail managed` markers is refreshed
-on upgrade. Put your own rules outside the markers. To keep the formatted source threads out of
+on upgrade. Put your own rules outside the markers. To keep the mail and chat source threads out of
 the repo as well (wiki-only mode), uncomment `raw/email/` and `raw/teams/` in `.gitignore`.
 
 ### First push
@@ -95,7 +95,7 @@ cd C:\kb
 git config core.hooksPath .githooks
 kbmail init . --upgrade             # recreates local folders from the template
 kbmail export --days 30             # re-export mail; labels, KB choices and image descriptions re-attach
-kbmail kb convert                   # rebuilds work files for threads that were not formatted yet
+kbmail kb convert                   # rebuilds work files for threads whose raw file is out of date
 kbmail status
 ```
 

@@ -9,7 +9,7 @@ suggest which emails need attention, and draft replies in your own style.
   (diffs, lint, confidence decay, search, graph), relationship statistics.
 * **Copilot** (latest VS Code) does the parts that need judgement, through
   [agent skills](https://agentskills.io) that also work as `/` commands (`/kb-label`, `/kb-rules`,
-  `/kb-select`, `/kb-format`, `/kb-wiki-ingest`, `/kb-draft`, ...). Each one reads a file kbmail
+  `/kb-select`, `/kb-wiki-ingest`, `/kb-draft`, ...). Each one reads a file kbmail
   prepared and writes a result file in a fixed format, which kbmail validates and imports. A **KB
   Librarian** custom agent ties them together, and a session-start hook gives it the current state.
 * **You** confirm labels, describe images when Copilot vision is off, and answer open questions.
@@ -27,7 +27,7 @@ flowchart LR
   R -.next run.-> L
   C -->|/kb-select| S[selected threads]
   S -->|"kbmail kb convert (markitdown, images, redaction)"| W["work/convert"]
-  W -->|/kb-format| RAW["raw/"]
+  W -->|kbmail kb assemble| RAW["raw/"]
   Q["review/questions.yaml, review/images"] --> RAW
   RAW -->|"kbmail wiki queue, /kb-wiki-ingest"| WIKI["wiki/ (LLM Wiki v2)"]
   WIKI --> DR["/kb-draft, /kb-suggest, /kb-ask"]
@@ -197,7 +197,7 @@ variables, kbmail warns and you can move those settings into `kbmail.yaml`.
 | 4 | Confirm or correct every label | you | `kbmail review` (Enter = accept, `1,2` = set areas, `v` view, `b` back, `q` quit) or `kbmail review export-csv` / `import-csv` for Excel |
 | 5 | Turn confirmed labels into deterministic rules | Copilot | `kbmail rules prepare` → `/kb-rules` (edits `config/rules.yaml`, iterates with `kbmail rules evaluate`, then `kbmail rules commit`) |
 | 6 | Pick threads with durable knowledge | Copilot | `kbmail kb prepare` → `/kb-select` → `kbmail kb import` |
-| 7 | Convert selected mail + attachments (markitdown), summarize them; kbmail builds the `raw/` file | kbmail + Copilot | `kbmail kb convert` → `/kb-format` (writes `summary.md`) → `kbmail kb assemble` |
+| 7 | Convert selected mail + attachments (markitdown) and build the `raw/` files (no Copilot step: the wiki episode page in step 10 is the summary) | kbmail | `kbmail kb convert` (also runs `kbmail kb assemble`) |
 | 8 | Images: vision **off** → you describe them in `review/images/descriptions.yaml` (preview `REVIEW.md`), vision **on** → `/kb-images`. SVGs: kbmail converts draw.io exports and simple box-and-arrow diagrams to Mermaid itself and skips icons; for the rest `/kb-svg` works from a text digest (no vision needed) | you / Copilot | `kbmail images import` (or `kbmail images describe`); `kbmail svg2mermaid <file>` for any SVG |
 | 9 | Answer what Copilot didn't understand; give links to documentation | you | edit `review/questions.yaml` (or `kbmail questions answer`), then `kbmail questions ingest` (fetches URLs into `raw/web/`). Drop your own documents into `raw/inbox/` → `kbmail raw import` |
 | 10 | Build the wiki (LLM Wiki v2: tiers, confidence, supersession, typed graph) | Copilot | `kbmail wiki queue` → `/kb-wiki-ingest` → `kbmail wiki lint` → `/kb-wiki-lint` |
@@ -232,8 +232,8 @@ the wiki with citations and can file good answers back into it.
   evaluation, mistakes, mined signals, labels confirmed since last time **and the previous conclusions**
   from `config/rules_journal.md`. Each committed version is snapshotted in `state/rules_history/`.
 * KB selection works per thread. A thread is re-assessed only when it gets new messages, and
-  conversion only re-runs when the selected messages change. `/kb-format` then reads only the new
-  messages and updates the summary kbmail copied out of the raw file; `kbmail kb assemble` rebuilds it.
+  conversion only re-runs when the selected messages change. kbmail then rebuilds the raw file, and
+  `/kb-wiki-ingest` sees the new messages as a diff.
 * **(c) wiki:** `state/wiki_manifest.json` stores the sha256 of every raw file at ingest time, and
   `state/wiki_snapshots/` keeps a copy. `kbmail wiki queue` lists new, changed and deleted raw files;
   a changed file comes **with a unified diff**, so Copilot integrates only what changed.

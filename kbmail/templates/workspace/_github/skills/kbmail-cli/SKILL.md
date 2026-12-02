@@ -21,7 +21,7 @@ Commands that change state wait for each other, so never run two kbmail commands
 |---|---|
 | `kbmail status [--json]` | counts, last runs, and the ordered "Next" list |
 | `kbmail config show [prefix]` | effective settings, their source (default / kbmail.yaml / environment) and variable name |
-| `kbmail sync [--no-export] [--teams]` | delta run of every deterministic step, then status |
+| `kbmail sync [--no-export]` | delta run of every deterministic step, then status |
 | `kbmail hook session-start` | JSON status context for the session-start hook (used by `.github/hooks/kbmail.json`) |
 | `kbmail init [path] [--upgrade]` | create a workspace, or refresh skills/agents/schema in it |
 | `kbmail git setup` / `kbmail git check [--staged]` | git init + pre-commit check / list problems (raw exports, tokens, secrets) before a commit |
@@ -32,9 +32,7 @@ Commands that change state wait for each other, so never run two kbmail commands
 |---|---|
 | `kbmail export [--days N] [--include-subfolders] [--all-folders] [--folder F]... [--no-calendar] [--calendar-only] [--force]` | Outlook mail + calendar (Windows); delta by default |
 | `kbmail import-eml <file-or-folder>...` | import saved .eml files |
-| `kbmail teams import [json files/folders]` | Teams chats as chat-day records, from the files a Power Automate flow saved (default folder: teams.import_dir, the synced OneDrive folder); files shared in the chats (in its files/ subfolder) become attachments |
-| `kbmail teams import-text <file.txt>... [--title T]` | import chats copied from the Teams window |
-| `kbmail teams chats` | list the Teams chats seen so far and whether teams.chats / teams.skip_chats import them |
+| `kbmail teams import-text <file.txt>... [--title T]` | import chats copied from the Teams window as chat-day records |
 
 ## Reading mail
 

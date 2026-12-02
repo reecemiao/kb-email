@@ -83,7 +83,7 @@ DEFAULT_CONFIG: dict = {
     "triage": {"days": 14, "follow_up_after_days": 3},
     "mail": {"search_limit": 15},
     "style": {"samples": 40},
-    "sync": {"export": True, "teams": False, "warn_after_days": 2},
+    "sync": {"export": True, "warn_after_days": 2},
     "wiki": {
         "half_life_days": {"fast": 30, "normal": 180, "slow": 730},
         "stale_below": 0.35,
@@ -129,11 +129,6 @@ DEFAULT_CONFIG: dict = {
         "max_lookups": 300,
         "connect_timeout": 10,
         "receive_timeout": 30,
-    },
-    "teams": {
-        "import_dir": "%OneDriveCommercial%/kb-teams",
-        "chats": [],
-        "skip_chats": [],
     },
 }
 
@@ -190,7 +185,6 @@ CONFIG_HELP: dict[str, str] = {
     "mail.search_limit": "results for `kbmail mail` (-n)",
     "style.samples": "sent messages collected by `kbmail style` (-n)",
     "sync.export": "export from Outlook during `kbmail sync` (--[no-]export)",
-    "sync.teams": "also export Teams during `kbmail sync` (--[no-]teams)",
     "sync.warn_after_days": "status warns when the last successful mail export is older than this (0 = never)",
     "wiki.half_life_days.fast": "confidence half-life for decay: fast",
     "wiki.half_life_days.normal": "confidence half-life for decay: normal",
@@ -222,9 +216,6 @@ CONFIG_HELP: dict[str, str] = {
     "directory.max_lookups": "max directory lookups per run",
     "directory.connect_timeout": "seconds",
     "directory.receive_timeout": "seconds",
-    "teams.import_dir": "the synced OneDrive folder the Power Automate flow saves chats to (docs/teams.md)",
-    "teams.chats": "import only these chats (empty = all): chat names (* wildcards), people (1:1 chats), ids",
-    "teams.skip_chats": "never import these chats (same forms as teams.chats; wins over it)",
 }
 
 

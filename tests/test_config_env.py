@@ -58,7 +58,7 @@ def test_types_are_taken_from_defaults(root, monkeypatch):
         "KBMAIL_WIKI__STALE_BELOW": "0.5",
         "KBMAIL_WIKI__HALF_LIFE_DAYS__FAST": "10",
         "KBMAIL_AREAS": "payments,infra",
-        "KBMAIL_TEAMS__IMPORT_DIR": "D:/OneDrive/kb-teams",
+        "KBMAIL_ME__NAME": "Taro Yamada",
         "KBMAIL_LABELING__LIMIT": "",  # empty = not set
     }
     for k, v in env.items():
@@ -70,7 +70,7 @@ def test_types_are_taken_from_defaults(root, monkeypatch):
     assert ws.cfg("review.accept_above") == 0.9 and ws.cfg("wiki.stale_below") == 0.5
     assert ws.cfg("wiki.half_life_days") == {"fast": 10, "normal": 180, "slow": 730}
     assert ws.area_names == ["payments", "infra"]
-    assert ws.cfg("teams.import_dir") == "D:/OneDrive/kb-teams"
+    assert ws.cfg("me.name") == "Taro Yamada"
     assert ws.cfg("labeling.limit") is None
 
 

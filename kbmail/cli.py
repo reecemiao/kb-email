@@ -104,14 +104,6 @@ def cmd_sync(args):
                 outlook.export_calendar(ws)
 
         attempt("export", export)
-    if ws.opt(args.teams, "sync.teams"):
-
-        def teams_import():
-            from kbmail import teams
-
-            teams.import_graph_json(ws)
-
-        attempt("teams import", teams_import)
     rules.apply_rules(ws)
     prepare_batches(ws)
     kb.prepare_select(ws)
@@ -431,19 +423,10 @@ def cmd_teams(args):
     from kbmail import teams
 
     ws = _ws(args)
-    if args.action == "chats":
-        teams.list_chats(ws)
-    elif args.action == "import":
-        try:
-            teams.import_graph_json(ws, args.paths or None)
-        except RuntimeError as e:
-            print(f"teams: {e}", file=sys.stderr)
-            return 1
-    else:
-        if not args.paths:
-            print("give the text file(s) you pasted the chat into", file=sys.stderr)
-            return 2
-        teams.import_text(ws, args.paths, title=args.title)
+    if not args.paths:
+        print("give the text file(s) you pasted the chat into", file=sys.stderr)
+        return 2
+    teams.import_text(ws, args.paths, title=args.title)
 
 
 HOOK_STDIN_TIMEOUT = 2.0  # seconds; a runtime that leaves stdin open must not stall the session
@@ -589,7 +572,6 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("sync", help="delta run: export, apply rules, prepare all Copilot queues, status")
     s.add_argument("--export", action=toggle, help="export from Outlook first (default: sync.export)")
     s.add_argument("--skip-export", dest="export", action="store_false", help="same as --no-export")
-    s.add_argument("--teams", action=toggle, help="also import Teams chats from teams.import_dir (default: sync.teams)")
     s.set_defaults(func=cmd_sync)
 
     s = sub.add_parser("show", help="print a message (or its whole thread)")
@@ -718,13 +700,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("path")
     s.set_defaults(func=cmd_draft_outlook)
 
-    s = sub.add_parser(
-        "teams", help="Teams chats: import the Power Automate flow's files or pasted chat text; list chats seen"
-    )
-    s.add_argument("action", choices=["import", "import-text", "chats"])
-    s.add_argument(
-        "paths", nargs="*", help="(import) JSON files/folders, default teams.import_dir; (import-text) text files"
-    )
+    s = sub.add_parser("teams", help="Teams chats: import chats copied from the Teams window")
+    s.add_argument("action", choices=["import-text"])
+    s.add_argument("paths", nargs="*", help="text files with a pasted chat each")
     s.add_argument("--title", help="(import-text) chat title (default: the file name)")
     s.set_defaults(func=cmd_teams)
 

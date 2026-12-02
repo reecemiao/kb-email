@@ -66,8 +66,8 @@ Commands that change state wait for each other, so never run two kbmail commands
 | `kbmail kb prepare [--batch-threads N]` | write `work/kb_select/batch_NNN.md` for threads needing assessment |
 | `kbmail kb import` | import selection results (questions go to `review/questions.yaml`) |
 | `kbmail kb convert [--force]` | markitdown conversion + images + boilerplate cleanup + redaction into `work/convert/` |
-| `kbmail kb queue` / `kbmail kb status` | refresh `work/convert/QUEUE.md` / counts |
-| `kbmail kb assemble` | build `raw/` files from each `work/convert/<thread>/summary.md` plus the converted mail |
+| `kbmail kb assemble [--force]` | build `raw/` files from the converted mail (run by `kb convert` and `images import`); `--force` rebuilds all |
+| `kbmail kb status` | counts |
 | `kbmail images status\|review\|describe\|import` | image descriptions workflow (`review/images/`) |
 | `kbmail images svg [--force]` | auto-convert pending SVGs (simple diagrams → `.mmd`, icons skipped, complex → `<id>.svg.md` digest) |
 | `kbmail svg2mermaid <file.svg> [-o out] [--digest]` | convert one SVG/.svgz; exit 0 = Mermaid, 3 = too complex (prints the digest) |

@@ -199,7 +199,7 @@ def write_review_files(ws: Workspace, reg: dict, vision: bool | None = None) -> 
         ]
         lines += [
             "",
-            "If one is wrong, fix its .mmd before the thread is formatted (/kb-format); it is used as-is.",
+            "If one is wrong, fix its .mmd and run `kbmail kb assemble`; the raw file is rebuilt with it.",
             "",
         ]
     ws.path(DIR, "REVIEW.md").write_text("\n".join(lines), encoding="utf-8")

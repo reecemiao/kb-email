@@ -1,6 +1,6 @@
 ---
 name: "kb-sync"
-description: "Delta update of the whole workspace: runs `kbmail sync` and works through every due queue (labels, rules, KB selection, images, format, wiki, people, triage). Use when the user asks to update, sync, catch up, or process new mail."
+description: "Delta update of the whole workspace: runs `kbmail sync` and works through every due queue (labels, rules, KB selection, images, wiki, people, triage). Use when the user asks to update, sync, catch up, or process new mail."
 ---
 Bring the workspace up to date, working only on deltas.
 
@@ -19,7 +19,6 @@ Bring the workspace up to date, working only on deltas.
    - KB selection → `/kb-select`, `kbmail kb import`, `kbmail kb convert`
    - images/SVG → `/kb-svg`, `/kb-images` or ask the user
    - questions → remind the user about `review/questions.yaml`, then `kbmail questions ingest`
-   - format queue → `/kb-format`, `kbmail kb assemble`
    - wiki queue → `kbmail wiki queue`, `/kb-wiki-ingest`
 3. If the last `wiki_lint` in `state/runs.json` is older than 7 days, run `/kb-wiki-lint`.
 4. If `people_build` changed people (see `work/people/PEOPLE_DIGEST.md`, column `changed`), run `/kb-people`.

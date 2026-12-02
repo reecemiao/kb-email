@@ -4,7 +4,7 @@
 
 1. **Split by capability.** Python does what must be exact and repeatable: COM export, IDs, dedup,
    watermarks, diffs, validation, scoring, redaction. Copilot does what needs language understanding:
-   labeling, rule authoring, selection, formatting, wiki compilation, drafting.
+   labeling, rule authoring, selection, wiki compilation, drafting.
 2. **File contracts between them.** Every Copilot step reads a generated Markdown work file and writes
    a result in a fixed format (JSON Lines, YAML, or Markdown with required front matter). kbmail
    validates and imports it. Bad lines are reported and the items go back to the queue. Nothing
@@ -47,7 +47,7 @@ state/                      kbmail-owned state (JSON)
   label_batches.json        open labeling batches
   rules_history/            snapshot of every committed rules.yaml
   kb_selection.json         thread -> select/skip, title, topics, assessed message ids
-  kb_convert.json           thread -> signature, raw target, images, formatted?
+  kb_convert.json           thread -> signature, raw target, images, hash of the rendered thread
   images.json               image registry (dedup by hash, status, description)
   people.json               relationship statistics
   directory.json            corporate directory cache (titles, managers; personal data, git-ignored)
@@ -62,7 +62,7 @@ work/                       generated queues for Copilot
   labeling/batch_NNN.md (+ .result.jsonl)
   rules/RULES_CONTEXT.md
   kb_select/batch_NNN.md (+ .result.jsonl)
-  convert/<thread>/thread.src.md, thread.md, summary.md (Copilot), QUEUE.md
+  convert/<thread>/thread.src.md, thread.md
   wiki/QUEUE.md, LINT.md
   people/PEOPLE_DIGEST.md, triage/TRIAGE.md, style/SAMPLES.md
 review/                     things for the human
@@ -70,7 +70,7 @@ review/                     things for the human
   images/                   pending images, descriptions.yaml, REVIEW.md, <id>.mmd
   questions.yaml            open questions + answers
 raw/                        knowledge sources for the wiki
-  email/<area>/, teams/<area>/   formatted threads (/kb-format)
+  email/<area>/, teams/<area>/   mail and chat threads (`kbmail kb assemble`)
   notes/                    the user's answers (authoritative)
   web/                      pages fetched from links in answers
   docs/                     user documents converted from raw/inbox/
@@ -209,21 +209,23 @@ SVGs then go through `svg2mermaid`, which tries three things in order: the draw.
 (exact), then geometry for simple diagrams, and otherwise a digest for Copilot. `.svgz` is
 decompressed. Embedded `data:` images are extracted into the image registry, and an SVG counts as
 resolved only when those are too.
-`thread.md` is re-rendered whenever image descriptions change. A thread is "formatted" when its raw
+`thread.md` is re-rendered whenever image descriptions change. A thread is "assembled" when its raw
 file's front matter carries the current `source_version`.
 
-Raw files are assembled, not written by Copilot. `/kb-format` writes `work/convert/<thread>/summary.md`
-(summary, key points, action items, open questions; optional `title`/`topics` front matter).
-`kbmail kb assemble` checks it and writes the raw file: the front matter (title, thread,
-`source_version`, areas, topics, period, participants, message ids), the summary, a
+Raw files are built by kbmail alone; no Copilot step sits between selection and the wiki.
+`kbmail kb assemble` (run by `kb convert` and after `images import`) writes the front matter (title
+and topics from `/kb-select`, thread, `source_version`, areas, period, participants, message ids), a
 `<!-- kbmail: ... -->` line, and `## Conversation` built from `thread.md`. There, each message becomes
 a `###` entry, attachments are `####` and their headings are pushed below them, and pointers to text
-already in the thread are left out. Copilot doesn't spend output tokens retyping the mail and
-cannot change a fact while copying it. When a formatted thread gets new messages, `kbmail kb queue`
-copies the current summary back into `summary.md` and lists the new message ids. Assemble refuses
-that file until Copilot has changed it. Raw files written whole by Copilot in earlier versions keep
-their summary part (everything before `## Conversation`, plus `## Open questions`), and their
-conversation is regenerated on the next update.
+already in the thread are left out. A thread waits until all its images are described. A raw file is
+rebuilt when the thread gets new messages, or when its rendered text changes (an image description or
+Mermaid diagram added or fixed); `kb_convert.json` keeps a hash of the rendered thread for that.
+
+The summary, key points and action items of a thread live on its wiki episode page, written by
+`/kb-wiki-ingest`. Earlier versions also had Copilot write them into the raw file (`/kb-format`), so
+every thread was read in full twice. Raw files from those versions keep that summary until their thread
+changes; then it is dropped, and the wiki diff shows it as removed lines above `## Conversation`.
+`kbmail kb assemble --force` rebuilds them all at once.
 
 markitdown runs with content sniffing (magika/onnxruntime) off unless `convert.sniff_content` is
 true. The extension is always known, and onnxruntime crashes where security software has loaded an

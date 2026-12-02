@@ -1,7 +1,7 @@
 # >>> kbmail managed (refreshed by `kbmail init --upgrade`; put your own rules outside this block) >>>
 #
 # Tracked: what you and Copilot authored, plus what delta runs need to continue on another machine:
-#   wiki/, raw/ (formatted sources), config/, kbmail.yaml, AGENTS.md, .github/, .vscode/,
+#   wiki/, raw/ (knowledge sources), config/, kbmail.yaml, AGENTS.md, .github/, .vscode/,
 #   review/questions.yaml, review/images/descriptions.yaml + *.mmd,
 #   state/{labels,kb_selection,kb_convert,images,runs}.json, state/wiki_*, state/rules_history/
 # Ignored: the raw mail export (re-exportable from Outlook), generated queues, secrets, binaries.
@@ -47,7 +47,7 @@ raw/inbox/
 # Email drafts are working files; remove this line to version them too
 drafts/
 
-# Wiki-only mode: uncomment to keep the formatted source threads out of the repo
+# Wiki-only mode: uncomment to keep the mail and chat source threads out of the repo
 # (wiki pages still cite them; `kbmail wiki lint` then reports them as missing on other clones)
 # raw/email/
 # raw/teams/

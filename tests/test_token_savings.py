@@ -1,4 +1,4 @@
-"""What keeps Copilot's context small: boilerplate cleanup, thread labels, and raw files assembled by kbmail."""
+"""What keeps Copilot's context small: boilerplate cleanup, thread labels, and raw files built by kbmail alone."""
 
 import json
 from datetime import datetime, timedelta
@@ -244,8 +244,8 @@ def test_rule_labels_teams_and_subject_only_threads_are_left_alone(ws, mailbox):
 # ---------------------------------------------------------------- raw files assembled by kbmail
 
 
-def _formatted_thread(ws, tmp_path):
-    """A selected, converted and assembled two-message thread (no images); returns (eml dir, root id, tid)."""
+def _assembled_thread(ws, tmp_path):
+    """A selected and converted two-message thread (no images); returns (eml dir, root id, tid)."""
     d = tmp_path / "eml"
     d.mkdir()
     now = datetime.now().astimezone()
@@ -277,37 +277,25 @@ def _formatted_thread(ws, tmp_path):
         "utf-8",
     )
     kb.import_select(ws, log=quiet)
-    kb.convert(ws, log=quiet)
-    sp = ws.path(kb.CONVERT_DIR, tid, kb.SUMMARY)
-    sp.write_text(
-        dump_frontmatter(
-            {"topics": ["retries", "backoff"]},
-            "## Summary\nExponential backoff.\n\n## Key points\n- 2s, 4s, 8s\n- max 3 retries\n",
-        ),
-        "utf-8",
-    )
-    assert kb.assemble(ws, log=quiet)["assembled"] == 1
+    assert kb.convert(ws, log=quiet)["converted"] == 1  # assembles the raw file too
     return d, root, tid
 
 
-def test_summary_is_validated(ws, tmp_path):
-    _, _, tid = _formatted_thread(ws, tmp_path)
-    e = ws.load_json(kb.CONVERTED)[tid]
-    raw = ws.path(e["raw_target"])
-    meta, body = parse_frontmatter(raw.read_text(encoding="utf-8"))
-    assert meta["topics"] == ["retries", "backoff"] and meta["title"] == "Payment retry policy"
-    assert "Agreed, max 3 retries." in body
-
-    raw.unlink()  # make the thread unformatted again and try bad summaries
-    sp = ws.path(kb.CONVERT_DIR, tid, kb.SUMMARY)
-    for bad in ("## Key points\n- x\n", "## Summary\nok\n\n## Key points\n- x\n\n## Conversation\n### copy\n"):
-        sp.write_text(bad, "utf-8")
-        assert kb.assemble(ws, log=quiet) == {"assembled": 0, "errors": 1, "waiting": 0}
-        assert not raw.exists()
+def _raw(ws, tid):
+    return parse_frontmatter(ws.path(ws.load_json(kb.CONVERTED)[tid]["raw_target"]).read_text(encoding="utf-8"))
 
 
-def test_new_messages_update_the_summary_kbmail_copied(ws, tmp_path):
-    d, root, tid = _formatted_thread(ws, tmp_path)
+def test_raw_file_is_built_without_copilot(ws, tmp_path):
+    _, _, tid = _assembled_thread(ws, tmp_path)
+    meta, body = _raw(ws, tid)
+    assert meta["title"] == "Payment retry policy" and meta["topics"] == ["retries"]
+    assert body.lstrip().startswith(f"# Payment retry policy\n\n{kb.GENERATED_MARK}\n\n## Conversation\n")
+    assert "Retries back off 2s, 4s, 8s." in body and "Agreed, max 3 retries." in body
+    assert kb.assemble(ws, log=quiet) == {"assembled": 0, "unchanged": 1, "waiting": 0}
+
+
+def test_new_messages_rebuild_the_raw_file(ws, tmp_path):
+    d, root, tid = _assembled_thread(ws, tmp_path)
     make_eml(
         d / "3.eml",
         subject="RE: Payment retries",
@@ -325,27 +313,49 @@ def test_new_messages_update_the_summary_kbmail_copied(ws, tmp_path):
     ws.path(b["result"]).write_text(json.dumps({"thread": tid, "decision": "select", "title": "x"}), "utf-8")
     kb.import_select(ws, log=quiet)
     kb.convert(ws, log=quiet)
+    meta, body = _raw(ws, tid)
+    assert new_id in meta["message_ids"] and "Update: max 5 retries for card payments." in body
+    assert body.count(kb.GENERATED_MARK) == 1
 
-    queue = ws.path(kb.CONVERT_DIR, "QUEUE.md").read_text(encoding="utf-8")
-    assert f"only the new messages: {new_id}" in queue and "update: `" in queue
-    sp = ws.path(kb.CONVERT_DIR, tid, kb.SUMMARY)
-    meta, body = parse_frontmatter(sp.read_text(encoding="utf-8"))
-    assert meta["title"] == "Payment retry policy" and body.strip().startswith("## Summary\nExponential backoff.")
-    assert kb.assemble(ws, log=quiet)["errors"] == 1  # not updated yet
 
-    sp.write_text(sp.read_text(encoding="utf-8").replace("- max 3 retries", "- max 5 retries for cards"), "utf-8")
+def test_raw_file_from_an_earlier_version_keeps_its_summary_until_the_thread_changes(ws, tmp_path):
+    _, _, tid = _assembled_thread(ws, tmp_path)
+    conv = ws.load_json(kb.CONVERTED)
+    e = conv[tid]
+    raw = ws.path(e["raw_target"])
+    meta, _ = _raw(ws, tid)
+    old = "# Payment retry policy\n\n## Summary\nExponential backoff.\n\n<!-- kbmail: old mark -->\n\n## Conversation\n"
+    raw.write_text(dump_frontmatter(meta, old), encoding="utf-8")
+    del e["rendered"]  # as written by /kb-format + `kb assemble` of earlier versions
+    e["formatted"] = True
+    ws.save_json(kb.CONVERTED, conv)
+    ws.path(kb.CONVERT_DIR, tid, "summary.md").write_text("## Summary\nleft over\n", encoding="utf-8")
+    assert kb.assemble(ws, log=quiet)["unchanged"] == 1
+    assert "## Summary\nExponential backoff." in raw.read_text(encoding="utf-8")
+    assert kb.assemble(ws, force=True, log=quiet)["assembled"] == 1
+    assert "## Summary" not in raw.read_text(encoding="utf-8")
+    assert not ws.path(kb.CONVERT_DIR, tid, "summary.md").exists()
+    assert "formatted" not in ws.load_json(kb.CONVERTED)[tid]
+
+
+def test_fixed_image_description_rebuilds_the_raw_file(ws, tmp_path):
+    from kbmail import images
+
+    _, _, tid = _assembled_thread(ws, tmp_path)
+    conv = ws.load_json(kb.CONVERTED)
+    src = ws.path(kb.CONVERT_DIR, tid, "thread.src.md")
+    src.write_text(src.read_text(encoding="utf-8") + "\n[[IMAGE:img_0123456789]]\n", encoding="utf-8")
+    conv[tid]["images"] = ["img_0123456789"]
+    ws.save_json(kb.CONVERTED, conv)
+    reg = images.load(ws)
+    reg["img_0123456789"] = {"type": "image", "status": "described", "description": "Retry timeline v1"}
+    images.save(ws, reg)
     assert kb.assemble(ws, log=quiet)["assembled"] == 1
-    _, raw = parse_frontmatter(ws.path(ws.load_json(kb.CONVERTED)[tid]["raw_target"]).read_text(encoding="utf-8"))
-    assert "- max 5 retries for cards" in raw and "Update: max 5 retries for card payments." in raw
-    assert raw.count("## Summary") == 1 and raw.count(kb.GENERATED_MARK) == 1
-
-
-def test_head_of_a_raw_file_copilot_wrote_whole():
-    old = (
-        "# T\n\n## Summary\nS\n\n## Key points\n- k\n\n## Conversation\n### 2026-10-01 A\ntext\n\n"
-        "## Attachments\n### a.docx\nx\n\n## Open questions\n- q\n"
-    )
-    assert kb._head_of(old) == "## Summary\nS\n\n## Key points\n- k\n\n## Open questions\n- q"
+    reg["img_0123456789"]["description"] = "Retry timeline v2"
+    images.save(ws, reg)
+    assert kb.assemble(ws, log=quiet)["assembled"] == 1
+    assert "Retry timeline v2" in _raw(ws, tid)[1]
+    assert kb.assemble(ws, log=quiet)["assembled"] == 0
 
 
 def test_quote_points_to_the_quoted_mail_not_to_a_later_one_with_the_same_signature(ws, tmp_path):

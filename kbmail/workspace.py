@@ -534,15 +534,17 @@ _USER_OWNED = {
 
 
 # Files shipped by earlier versions and replaced since (prompt files -> skills,
-# copilot-instructions.md -> AGENTS.md, raw-template.md -> summary-template.md).
+# copilot-instructions.md -> AGENTS.md, the /kb-format skill -> raw files assembled by kbmail).
 # Removed on upgrade only if they are still ours.
 _ENV_TEMPLATE_MARKER = "# kbmail settings. Copy to .env"
 _OBSOLETE = {
     # Settings are kbmail.yaml (or real environment variables) only; .env files are no longer read.
     ".env.example": _ENV_TEMPLATE_MARKER,
     ".github/copilot-instructions.md": "# Copilot instructions for this kbmail workspace",
-    # /kb-format writes only summary.md now; kbmail assembles the raw file.
+    # /kb-format is gone: kbmail assembles raw files itself and the wiki episode page holds the summary.
     ".github/skills/kb-format/raw-template.md": "---\ntitle: <specific title>",
+    ".github/skills/kb-format/summary-template.md": "---\ntitle: <specific, searchable title",
+    ".github/skills/kb-format/SKILL.md": '---\nname: "kb-format"',
     **{
         f".github/prompts/{n}.prompt.md": "---"
         for n in (
@@ -580,9 +582,10 @@ def _remove_obsolete(target: Path) -> list[str]:
         if text.startswith(_ENV_TEMPLATE_MARKER) and not _ENV_LINE.search(text):
             env.unlink()
             removed.append(ENV_FILE)
-    prompts = target / ".github" / "prompts"
-    if prompts.is_dir() and not any(prompts.iterdir()):
-        prompts.rmdir()
+    for rel in (".github/prompts", ".github/skills/kb-format"):
+        d = target / rel
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
     return removed
 
 

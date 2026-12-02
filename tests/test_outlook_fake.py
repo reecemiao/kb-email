@@ -219,6 +219,20 @@ def test_export_mail_delta_and_calendar(ws, monkeypatch):
     assert "join info removed" in body and "teams.microsoft.com" not in body
 
 
+def test_export_log_names_folder_and_type(ws, monkeypatch):
+    ns = _fake_ns()
+    monkeypatch.setattr(outlook, "connect", lambda: ns)
+    lines: list[str] = []
+    outlook.export_mail(ws, days=30, include_subfolders=True, log=lines.append)
+    outlook.export_calendar(ws, days=30, log=lines.append)
+    text = "\n".join(lines)
+    for name in ("Inbox", "Inbox\\Sub", "Sent Items"):
+        assert f'Exporting email folder "{name}" [me@contoso.com]' in text
+        assert f'Done email folder "{name}" [me@contoso.com]:' in text
+    assert 'Exporting calendar folder "Calendar" [me@contoso.com]' in text
+    assert 'Done calendar folder "Calendar" [me@contoso.com]: 1 event(s)' in text
+
+
 def test_com_dt_reinterprets_wall_clock():
 
     v = datetime(2026, 10, 1, 9, 30, tzinfo=UTC)  # what pywin32 hands back for 09:30 local

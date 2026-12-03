@@ -20,7 +20,6 @@ import copy
 import json
 import os
 import re
-import shutil
 from datetime import date
 from pathlib import Path
 
@@ -83,7 +82,7 @@ DEFAULT_CONFIG: dict = {
     "triage": {"days": 14, "follow_up_after_days": 3},
     "mail": {"search_limit": 15},
     "style": {"samples": 40},
-    "sync": {"export": True, "warn_after_days": 2},
+    "sync": {"export": True, "skip_export_within_hours": 0, "warn_after_days": 2},
     "wiki": {
         "half_life_days": {"fast": 30, "normal": 180, "slow": 730},
         "stale_below": 0.35,
@@ -185,6 +184,8 @@ CONFIG_HELP: dict[str, str] = {
     "mail.search_limit": "results for `kbmail mail` (-n)",
     "style.samples": "sent messages collected by `kbmail style` (-n)",
     "sync.export": "export from Outlook during `kbmail sync` (--[no-]export)",
+    "sync.skip_export_within_hours": "skip the export when the last one finished less than this many hours ago "
+    "(--skip-export-within; 0 = always export)",
     "sync.warn_after_days": "status warns when the last successful mail export is older than this (0 = never)",
     "wiki.half_life_days.fast": "confidence half-life for decay: fast",
     "wiki.half_life_days.normal": "confidence half-life for decay: normal",
@@ -471,7 +472,7 @@ class Workspace:
         p = self.path(rel)
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1, default=str), encoding="utf-8", newline="\n")
         os.replace(tmp, p)
         return p
 
@@ -486,7 +487,9 @@ class Workspace:
         p = self.path(rel)
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(p.suffix + ".tmp")  # write-then-rename, like save_json: never a half-written file
-        tmp.write_text(yaml.safe_dump(obj, sort_keys=False, allow_unicode=True, width=120), encoding="utf-8")
+        tmp.write_text(
+            yaml.safe_dump(obj, sort_keys=False, allow_unicode=True, width=120), encoding="utf-8", newline="\n"
+        )
         os.replace(tmp, p)
         return p
 
@@ -534,15 +537,17 @@ _USER_OWNED = {
 
 
 # Files shipped by earlier versions and replaced since (prompt files -> skills,
-# copilot-instructions.md -> AGENTS.md, raw-template.md -> summary-template.md).
+# copilot-instructions.md -> AGENTS.md, the /kb-format skill -> raw files assembled by kbmail).
 # Removed on upgrade only if they are still ours.
 _ENV_TEMPLATE_MARKER = "# kbmail settings. Copy to .env"
 _OBSOLETE = {
     # Settings are kbmail.yaml (or real environment variables) only; .env files are no longer read.
     ".env.example": _ENV_TEMPLATE_MARKER,
     ".github/copilot-instructions.md": "# Copilot instructions for this kbmail workspace",
-    # /kb-format writes only summary.md now; kbmail assembles the raw file.
+    # /kb-format is gone: kbmail assembles raw files itself and the wiki episode page holds the summary.
     ".github/skills/kb-format/raw-template.md": "---\ntitle: <specific title>",
+    ".github/skills/kb-format/summary-template.md": "---\ntitle: <specific, searchable title",
+    ".github/skills/kb-format/SKILL.md": '---\nname: "kb-format"',
     **{
         f".github/prompts/{n}.prompt.md": "---"
         for n in (
@@ -580,9 +585,10 @@ def _remove_obsolete(target: Path) -> list[str]:
         if text.startswith(_ENV_TEMPLATE_MARKER) and not _ENV_LINE.search(text):
             env.unlink()
             removed.append(ENV_FILE)
-    prompts = target / ".github" / "prompts"
-    if prompts.is_dir() and not any(prompts.iterdir()):
-        prompts.rmdir()
+    for rel in (".github/prompts", ".github/skills/kb-format"):
+        d = target / rel
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
     return removed
 
 
@@ -614,17 +620,19 @@ def init_workspace(target: Path, upgrade: bool = False) -> list[str]:
             old = dst.read_text(encoding="utf-8")
             new = merge_managed_block(old, src.read_text(encoding="utf-8"))
             if new != old:
-                dst.write_text(new, encoding="utf-8")
+                dst.write_text(new, encoding="utf-8", newline="\n")
                 written.append(rel)
             continue
         if dst.exists() and (not upgrade or rel in _USER_OWNED):
             continue
         dst.parent.mkdir(parents=True, exist_ok=True)
+        # Templates are all text. Read with universal newlines and write LF, so a Windows clone of
+        # kbmail checked out with CRLF still gives the workspace LF files (no `git add` warnings,
+        # and the pre-commit hook's shebang line works in Git for Windows' sh).
+        text = src.read_text(encoding="utf-8")
         if src.suffix == ".md":
-            text = src.read_text(encoding="utf-8").replace("{{TODAY}}", date.today().isoformat())
-            dst.write_text(text, encoding="utf-8")
-        else:
-            shutil.copyfile(src, dst)
+            text = text.replace("{{TODAY}}", date.today().isoformat())
+        dst.write_text(text, encoding="utf-8", newline="\n")
         if rel.startswith(".githooks/"):
             dst.chmod(0o755)  # git runs hooks only when executable (ignored on Windows)
         written.append(rel)

@@ -144,7 +144,7 @@ def _write_marker(marker: Path, state: dict) -> None:
         marker.unlink(missing_ok=True)
         return
     marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+    marker.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
 
 
 def _set_current(path: str | None) -> None:

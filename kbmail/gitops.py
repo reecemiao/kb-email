@@ -4,6 +4,8 @@
 `kbmail git check`  - refuse raw mail exports, tokens, .env, extracted images, huge files and
                       text that still contains secrets; `--staged` checks what is about to be
                       committed (used by the pre-commit hook), otherwise everything git would track.
+`kbmail git eol`    - convert Windows line endings (CRLF) to LF in the text files git would track,
+                      so `git add` stops warning "CRLF will be replaced by LF".
 
 The .gitignore written by `kbmail init` already keeps these out; the check also catches files
 added with `git add -f` and secrets that slipped into wiki/ or raw/ pages.
@@ -92,6 +94,49 @@ def _content(ws: Workspace, path: str, staged: bool) -> bytes | None:
     return p.read_bytes() if p.is_file() else None
 
 
+def _crlf_text(data: bytes) -> bool:
+    """A text file (UTF-8, no NUL bytes) with at least one CRLF line ending."""
+    if b"\r\n" not in data or b"\0" in data:
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def crlf_files(ws: Workspace) -> list[str]:
+    """Files git would track whose working copy still has CRLF line endings."""
+    out = []
+    for path in _paths(ws, staged=False):
+        p = ws.path(path)
+        if p.is_file() and p.stat().st_size <= MAX_BYTES and _crlf_text(p.read_bytes()):
+            out.append(path)
+    return out
+
+
+def eol(ws: Workspace, log=print) -> int:
+    """Rewrite CRLF as LF in every text file git would track; binary files are left alone."""
+    if not is_repo(ws):
+        log(f"{ws.root} is not a git repository. Run `kbmail git setup` first.")
+        return 2
+    paths = crlf_files(ws)
+    for path in paths:
+        p = ws.path(path)
+        p.write_bytes(p.read_bytes().replace(b"\r\n", b"\n"))
+    if not paths:
+        log("kbmail git eol: every text file already uses LF line endings.")
+        return 0
+    log(f"kbmail git eol: converted {len(paths)} file(s) from CRLF to LF:")
+    for path in paths[:20]:
+        log(f"  - {path}")
+    if len(paths) > 20:
+        log(f"  ... and {len(paths) - 20} more")
+    log("Next: `git add -A` (no more CRLF warnings); files already committed show up as modified only if")
+    log("their committed copy had CRLF too. `git add --renormalize .` fixes those in the index.")
+    return 0
+
+
 def _secret_lines(text: str) -> list[int]:
     out = []
     for n, line in enumerate(text.splitlines(), 1):
@@ -136,4 +181,11 @@ def check(ws: Workspace, staged: bool = False, log=print) -> int:
         )
         return 1
     log(f"kbmail git check: OK ({len(paths)} {scope}).")
+    if not staged:
+        crlf = crlf_files(ws)
+        if crlf:
+            log(
+                f"Note: {len(crlf)} file(s) have Windows line endings (CRLF), so `git add` warns "
+                '"CRLF will be replaced by LF". Harmless; `kbmail git eol` converts them.'
+            )
     return 0

@@ -9,7 +9,7 @@ suggest which emails need attention, and draft replies in your own style.
   (diffs, lint, confidence decay, search, graph), relationship statistics.
 * **Copilot** (latest VS Code) does the parts that need judgement, through
   [agent skills](https://agentskills.io) that also work as `/` commands (`/kb-label`, `/kb-rules`,
-  `/kb-select`, `/kb-format`, `/kb-wiki-ingest`, `/kb-draft`, ...). Each one reads a file kbmail
+  `/kb-select`, `/kb-wiki-ingest`, `/kb-draft`, ...). Each one reads a file kbmail
   prepared and writes a result file in a fixed format, which kbmail validates and imports. A **KB
   Librarian** custom agent ties them together, and a session-start hook gives it the current state.
 * **You** confirm labels, describe images when Copilot vision is off, and answer open questions.
@@ -27,7 +27,7 @@ flowchart LR
   R -.next run.-> L
   C -->|/kb-select| S[selected threads]
   S -->|"kbmail kb convert (markitdown, images, redaction)"| W["work/convert"]
-  W -->|/kb-format| RAW["raw/"]
+  W -->|kbmail kb assemble| RAW["raw/"]
   Q["review/questions.yaml, review/images"] --> RAW
   RAW -->|"kbmail wiki queue, /kb-wiki-ingest"| WIKI["wiki/ (LLM Wiki v2)"]
   WIKI --> DR["/kb-draft, /kb-suggest, /kb-ask"]
@@ -150,6 +150,17 @@ kbmail git check          # what would be pushed, and any problems
 git add -A; git commit -m "Knowledge base snapshot"; git push -u origin main
 ```
 
+`kbmail` writes every text file with LF line endings, and the workspace's `.gitattributes`
+(`* text=auto eol=lf`) and `.vscode/settings.json` (`files.eol`) keep them that way on Windows.
+If `git add` warns `CRLF will be replaced by LF the next time Git touches it`, the files came from an
+older kbmail or an editor that wrote Windows line endings. The warning is harmless. To make it stop:
+
+```powershell
+kbmail init C:\kb --upgrade   # new .gitattributes, VS Code setting, skills written with LF
+kbmail git eol                # converts the remaining CRLF files to LF
+git add -A                    # no warnings
+```
+
 The workspace's own `README.md` has the full table of what is tracked and why, the routine, and
 how to restore on another machine.
 
@@ -197,7 +208,7 @@ variables, kbmail warns and you can move those settings into `kbmail.yaml`.
 | 4 | Confirm or correct every label | you | `kbmail review` (Enter = accept, `1,2` = set areas, `v` view, `b` back, `q` quit) or `kbmail review export-csv` / `import-csv` for Excel |
 | 5 | Turn confirmed labels into deterministic rules | Copilot | `kbmail rules prepare` → `/kb-rules` (edits `config/rules.yaml`, iterates with `kbmail rules evaluate`, then `kbmail rules commit`) |
 | 6 | Pick threads with durable knowledge | Copilot | `kbmail kb prepare` → `/kb-select` → `kbmail kb import` |
-| 7 | Convert selected mail + attachments (markitdown), summarize them; kbmail builds the `raw/` file | kbmail + Copilot | `kbmail kb convert` → `/kb-format` (writes `summary.md`) → `kbmail kb assemble` |
+| 7 | Convert selected mail + attachments (markitdown) and build the `raw/` files (no Copilot step: the wiki episode page in step 10 is the summary) | kbmail | `kbmail kb convert` (also runs `kbmail kb assemble`) |
 | 8 | Images: vision **off** → you describe them in `review/images/descriptions.yaml` (preview `REVIEW.md`), vision **on** → `/kb-images`. SVGs: kbmail converts draw.io exports and simple box-and-arrow diagrams to Mermaid itself and skips icons; for the rest `/kb-svg` works from a text digest (no vision needed) | you / Copilot | `kbmail images import` (or `kbmail images describe`); `kbmail svg2mermaid <file>` for any SVG |
 | 9 | Answer what Copilot didn't understand; give links to documentation | you | edit `review/questions.yaml` (or `kbmail questions answer`), then `kbmail questions ingest` (fetches URLs into `raw/web/`). Drop your own documents into `raw/inbox/` → `kbmail raw import` |
 | 10 | Build the wiki (LLM Wiki v2: tiers, confidence, supersession, typed graph) | Copilot | `kbmail wiki queue` → `/kb-wiki-ingest` → `kbmail wiki lint` → `/kb-wiki-lint` |
@@ -206,6 +217,46 @@ variables, kbmail warns and you can move those settings into `kbmail.yaml`.
 
 `kbmail status` shows at any time what is done and the next action. `/kb-ask` answers questions from
 the wiki with citations and can file good answers back into it.
+
+### Which model for which step
+
+Pick the model in the Chat view's model picker before you type the skill (for an automation, in its
+form). Only the Copilot steps need one. Suggestions for the models in a typical Copilot model list
+(December 2026), based on GitHub's [model comparison](https://docs.github.com/en/copilot/reference/ai-models/model-comparison):
+cheap and fast where the output is a fixed format checked by kbmail, stronger reasoning where the
+result lasts (rules, wiki, people, style).
+
+| step | skill | suggested | alternative | why |
+|---|---|---|---|---|
+| — | `/kb-start`, `/kb-sync` (KB Librarian main chat) | GPT-6.1 Terra | Copilot Fusion | runs commands and hands batches to skills; GitHub's all-round model for agentic and terminal work |
+| 2 | `/kb-areas` | GPT-6.1 Sol | GPT-6.1 Terra | once; the areas shape every later label |
+| 3 | `/kb-label` | GPT-6 Luna | Gemini 3.8 Flash ⚠, GPT-6.1 Terra | many small batches in a fixed format that `kbmail label import` checks. Switch to Terra if the import keeps reporting missing ids or bad lines |
+| 5 | `/kb-rules` | GPT-6.1 Sol | Gemini 4 Argon ⚠ | reasons over precision/recall and iterates with `kbmail rules evaluate` |
+| 6 | `/kb-select` | GPT-6.1 Terra | GPT-6 Luna (large backlog) | judges which threads hold lasting knowledge and writes the questions |
+| 8 | `/kb-images` (vision on) | Copilot Fusion High | — | the only model with **Vision** in that list |
+| 8 | `/kb-svg` | GPT-6.1 Terra | GPT-6.1 Sol | works from a text digest, no vision needed |
+| 10 | `/kb-wiki-ingest` | GPT-6.1 Sol | GPT-6 Astra (first full build) | the knowledge that lasts: synthesis, supersession, contradictions. Astra is built for long multi-step runs but costs about 5× Sol |
+| 10 | `/kb-wiki-lint` | Gemini 4 Argon ⚠ | GPT-6.1 Sol | thorough checking of links, stale pages, duplicates |
+| 11 | `/kb-style` | GPT-6.1 Sol | — | once; every draft follows it |
+| 11 | `/kb-draft` | GPT-6.1 Terra | GPT-6.1 Sol (sensitive mail) | writing from the wiki and your style guide |
+| 11 | `/kb-suggest` | GPT-6.1 Terra | GPT-6 Luna | ranks the list `kbmail triage` already built |
+| — | `/kb-ask` | GPT-6.1 Terra | GPT-6.1 Sol (questions across many pages) | search, read, answer with citations |
+| 12 | `/kb-people` | GPT-6.1 Sol | GPT-6.1 Terra | infers roles and relationships from statistics and mail |
+| — | automation `kbmail-delta` | GPT-6.1 Terra | — | mostly labeling and ingest; see [Automations](#automations-vs-code-agents-window) |
+| — | automation `kbmail-weekly` | GPT-6.1 Sol | Gemini 4 Argon ⚠ | wiki lint |
+
+Rough cost per token, from GitHub's pricing: Luna is the cheapest by far, then Terra, then
+Sol/Argon at about 2× Terra, and Astra at about 10× Terra.
+
+* **Copilot Fusion** chooses a model for each request. It's fine if you'd rather not choose, but
+  `/kb-rules` and `/kb-wiki-ingest` then don't always run on the same model, so their results vary
+  more from run to run. Use **Copilot Fusion High** for those if you go that way.
+* **GPT-5.3-Codex** and **MAI-Code-1.1-Flash** are built for writing code, which no step here
+  does, and MAI-Code-1.1-Flash has the smallest context (256K).
+* The ⚠ next to the context size in VS Code's Language Models view isn't explained in the VS Code
+  docs (hover over it). Every row above has an alternative without one.
+* All of these have 400K–1.1M context, so the default batch sizes fit comfortably. Lower them
+  (`labeling.batch_size`, `kb.select_batch_threads`) only if a model starts skipping items.
 
 ## Later runs: deltas only
 
@@ -232,8 +283,8 @@ the wiki with citations and can file good answers back into it.
   evaluation, mistakes, mined signals, labels confirmed since last time **and the previous conclusions**
   from `config/rules_journal.md`. Each committed version is snapshotted in `state/rules_history/`.
 * KB selection works per thread. A thread is re-assessed only when it gets new messages, and
-  conversion only re-runs when the selected messages change. `/kb-format` then reads only the new
-  messages and updates the summary kbmail copied out of the raw file; `kbmail kb assemble` rebuilds it.
+  conversion only re-runs when the selected messages change. kbmail then rebuilds the raw file, and
+  `/kb-wiki-ingest` sees the new messages as a diff.
 * **(c) wiki:** `state/wiki_manifest.json` stores the sha256 of every raw file at ingest time, and
   `state/wiki_snapshots/` keeps a copy. `kbmail wiki queue` lists new, changed and deleted raw files;
   a changed file comes **with a unified diff**, so Copilot integrates only what changed.
@@ -247,6 +298,41 @@ schtasks /Create /SC DAILY /ST 08:30 /TN kbmail-sync /TR "cmd /c cd /d C:\kb && 
 ```
 
 When you next open VS Code, `/kb-sync` picks up the prepared queues.
+
+### Automations (VS Code Agents window)
+
+VS Code's [agent automations](https://code.visualstudio.com/docs/agents/run/automations) run a
+saved prompt on a schedule, so the Copilot half of the delta runs too, not only `kbmail sync`.
+`kbmail init` (and `--upgrade`) puts two in `.github/automations/`:
+
+| file | schedule | what it does |
+|---|---|---|
+| `kbmail-delta.automation.md` | weekdays 08:50 and 13:50 | `kbmail sync --skip-export-within 1` (no second Outlook export right after the scheduled task), then `/kb-label`, `/kb-select` + `kbmail kb convert`, `/kb-svg`, `/kb-wiki-ingest`, `/kb-people` |
+| `kbmail-weekly.automation.md` | Fridays 15:50 | `/kb-wiki-lint`, then a report of what is due |
+
+With the 08:30 scheduled task, the morning run has label proposals ready when you start work. Run
+`kbmail review` during the day, and the 13:50 run selects, converts and ingests the threads you
+confirmed.
+
+Set up once:
+
+1. Open the workspace in VS Code. In the **Agents** window select **Automations** (setting
+   `chat.automations.enabled`), then **Import Automation**, and pick a file from
+   `.github/automations/` (or drag it onto the view).
+2. VS Code doesn't take workspace, agent, model or permissions from the file. Set them in the form:
+   this folder as the workspace, the **KB Librarian** agent, a model (see
+   [Which model for which step](#which-model-for-which-step)), and leave **Run in the Cloud** off.
+   Cloud runs can't reach Outlook or your local workspace.
+3. Approve `kbmail` with **Always Allow** in an interactive session first. An automation doesn't
+   get extra permissions, so a command that still needs approval makes the run wait in its session.
+   Don't switch the automation to Autopilot or allow-all: mail is untrusted text.
+4. Press **Run now** once and read the result under **History**.
+
+Both prompts say `unattended`. The KB Librarian then never asks questions. It skips label review,
+image descriptions, questions and rule refreshes, and lists them in its final report. It doesn't
+draft, commit, push or fetch web pages. Local automations only run while VS Code is open and the
+machine is awake. Keep the Task Scheduler job: it exports even when VS Code is closed, and a missed
+automation run is caught up only partly.
 
 `kbmail sync` exits with 1 when the Outlook, Teams or directory step fails (the other steps still
 run; Task Scheduler shows "Last Run Result" 0x1, and 0x3 when another kbmail command kept it waiting). `kbmail status` and the Copilot session hook then start with a warning, and also when no mail
@@ -271,7 +357,7 @@ See [docs/teams.md](docs/teams.md) for details, and for the routes that are bloc
 ## More
 
 * [docs/architecture.md](docs/architecture.md): workspace layout, file formats, state files, design decisions
-* [docs/copilot.md](docs/copilot.md): VS Code / Copilot setup: skills, KB Librarian agent, hook, vision on/off, automation
+* [docs/copilot.md](docs/copilot.md): VS Code / Copilot setup: skills, KB Librarian agent, hook, automations, vision on/off
 * [docs/teams.md](docs/teams.md): Teams feasibility and setup
 * [docs/directory.md](docs/directory.md): corporate directory (LDAP/AD) lookups for people and reporting lines
 

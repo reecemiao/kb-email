@@ -28,7 +28,7 @@ user whenever a stage needs them (marked USER).
    (preview in `review/images/REVIEW.md`) and run `kbmail images import`.
 8. USER: open questions in `review/questions.yaml` (answers, links to documentation). Then
    `kbmail questions ingest`. The user may also drop documents into `raw/inbox/` and run `kbmail raw import`.
-9. Format: follow `/kb-format` until `work/convert/QUEUE.md` has no ready threads.
+9. Raw files: run `kbmail kb assemble` and check it reports no threads waiting for image descriptions.
 10. People: `kbmail people build`, then follow `/kb-people`.
 11. Wiki: `kbmail wiki queue`, follow `/kb-wiki-ingest`, then `kbmail wiki lint` and `/kb-wiki-lint`.
 12. Style: `kbmail style`, follow `/kb-style`.

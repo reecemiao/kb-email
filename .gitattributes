@@ -1,0 +1,3 @@
+# Keep kbmail's own sources and workspace templates LF in every clone (also with core.autocrlf=true
+# on Windows): `kbmail init` copies the templates, and the pre-commit hook needs an LF shebang line.
+* text=auto eol=lf

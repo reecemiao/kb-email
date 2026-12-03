@@ -109,8 +109,10 @@ def test_full_pipeline(ws, mailbox):
     assert "description pending" in src
     reg = images.load(ws)
     assert {v["type"] for v in reg.values()} == {"image", "svg"}
-    q = kb.write_queue(ws, log=quiet)
-    assert q == {"ready": 0, "blocked": 1, "formatted": 0}
+    conv = ws.load_json(kb.CONVERTED)[tid]
+    target = ws.path(conv["raw_target"])
+    assert not target.exists()  # waits for the image descriptions
+    assert kb.assemble(ws, log=quiet) == {"assembled": 0, "unchanged": 0, "waiting": 1}
 
     # 7. images: user describes bitmap, Copilot converts SVG to mermaid
     desc = ws.load_yaml(images.DESC)
@@ -121,7 +123,7 @@ def test_full_pipeline(ws, mailbox):
             ws.path(images.DIR, e["id"] + ".mmd").write_text("graph LR\n  Client --> API", encoding="utf-8")
     ws.save_yaml(images.DESC, desc)
     images.import_descriptions(ws, log=quiet)
-    assert kb.write_queue(ws, log=quiet)["ready"] == 1
+    assert kb.assemble(ws, log=quiet)["assembled"] == 1  # what `kbmail images import` runs
     src = ws.path(kb.CONVERT_DIR, tid, "thread.md").read_text(encoding="utf-8")
     assert "Cut-over timeline chart" in src and "```mermaid" in src
 
@@ -132,15 +134,9 @@ def test_full_pipeline(ws, mailbox):
     questions.ingest(ws, fetch=False, log=quiet)
     assert list(ws.path("raw/notes").glob("answers-*.md"))
 
-    # 9. /kb-format writes only the summary; kbmail assembles the raw file around it
-    conv = ws.load_json(kb.CONVERTED)[tid]
-    target = ws.path(conv["raw_target"])
-    queue = ws.path(kb.CONVERT_DIR, "QUEUE.md").read_text(encoding="utf-8")
-    assert f"write: `work/convert/{tid}/summary.md`" in queue and "source_version" not in queue
-    summary = ws.path(kb.CONVERT_DIR, tid, kb.SUMMARY)
-    summary.write_text("## Summary\nCut-over on 2026-11-15.\n\n## Key points\n- rollback at 2% errors\n", "utf-8")
-    assert kb.assemble(ws, log=quiet)["assembled"] == 1
-    assert kb.write_queue(ws, log=quiet)["formatted"] == 1
+    # 9. kbmail built the raw file from the mail alone (no Copilot step before the wiki)
+    assert kb.assemble(ws, log=quiet) == {"assembled": 0, "unchanged": 1, "waiting": 0}
+    assert kb.status(ws)["assembled"] == 1
     meta, body = parse_frontmatter(target.read_text(encoding="utf-8"))
     assert meta["source_version"] == conv["signature"] and meta["thread"] == tid
     assert meta["participants"] == [
@@ -149,12 +145,11 @@ def test_full_pipeline(ws, mailbox):
         "ken@vendor.example.com",
     ]
     assert len(meta["message_ids"]) == 2
-    assert body.lstrip().startswith("# Payment API cut-over\n\n## Summary\nCut-over on 2026-11-15.")
-    assert kb.GENERATED_MARK in body and "## Conversation" in body
+    assert body.lstrip().startswith(f"# Payment API cut-over\n\n{kb.GENERATED_MARK}\n\n## Conversation\n")
     assert "idempotency keys" in body and "Cut-over timeline chart" in body and "```mermaid" in body
     assert "#### Attachment: spec.docx" in body and "\n# " not in body.split("## Conversation")[1]
     assert "exported separately" not in body and body.count("is planned for") == 1
-    assert "hunter2secret" not in body and not summary.exists()
+    assert "hunter2secret" not in body and "## Summary" not in body
 
     # 10. wiki delta: queue -> mark -> change -> diff in queue
     counts = wiki.write_queue(ws, log=quiet)

@@ -1,6 +1,6 @@
 ---
 name: "kb-sync"
-description: "Delta update of the whole workspace: runs `kbmail sync` and works through every due queue (labels, rules, KB selection, images, format, wiki, people, triage). Use when the user asks to update, sync, catch up, or process new mail."
+description: "Delta update of the whole workspace: runs `kbmail sync` and works through every due queue (labels, rules, KB selection, images, wiki, people, triage). Use when the user asks to update, sync, catch up, or process new mail."
 ---
 Bring the workspace up to date, working only on deltas.
 
@@ -19,8 +19,26 @@ Bring the workspace up to date, working only on deltas.
    - KB selection → `/kb-select`, `kbmail kb import`, `kbmail kb convert`
    - images/SVG → `/kb-svg`, `/kb-images` or ask the user
    - questions → remind the user about `review/questions.yaml`, then `kbmail questions ingest`
-   - format queue → `/kb-format`, `kbmail kb assemble`
    - wiki queue → `kbmail wiki queue`, `/kb-wiki-ingest`
 3. If the last `wiki_lint` in `state/runs.json` is older than 7 days, run `/kb-wiki-lint`.
 4. If `people_build` changed people (see `work/people/PEOPLE_DIGEST.md`, column `changed`), run `/kb-people`.
 5. Finish with `kbmail triage` and `/kb-suggest`, and give the user a short summary of what changed.
+
+## Unattended runs
+
+When the request says `unattended` (a VS Code automation from `.github/automations/`, or a
+scheduled Copilot CLI run), nobody is there to answer. Then:
+
+- Run `kbmail sync --skip-export-within 1` in step 1: when the scheduled task exported less than an
+  hour ago, Outlook isn't asked again.
+- Never ask questions or wait for an answer. Everything that belongs to the user is skipped and
+  listed in the final report: `kbmail review`, image descriptions without vision, answers in
+  `review/questions.yaml`, and `/kb-rules` (a rules refresh changes how all future mail is labeled,
+  so it runs in an interactive session).
+- Do the rest as usual: `/kb-label`, `/kb-select` with `kbmail kb convert`, `/kb-svg`, `/kb-images`
+  (vision on), `/kb-wiki-ingest`, `/kb-people`, `/kb-wiki-lint`. In `/kb-wiki-lint`, a contradiction
+  or duplicate you are not sure about goes into the report instead of a question.
+- Skip `/kb-suggest`, drafts and `kbmail draft-outlook`; don't commit, push or fetch web pages.
+- If a command needs an approval that isn't granted, don't work around it: stop that step and report it.
+- End with a report the user reads later in the automation's history: what changed (counts, wiki
+  pages touched), what failed with the error, and the list of items waiting for them.

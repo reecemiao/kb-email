@@ -404,7 +404,7 @@ def prepare_context(ws: Workspace, log=print) -> str:
         ]
     out = ws.path("work/rules/RULES_CONTEXT.md")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     log(f"Wrote {ws.rel(out)} (coverage {ev['coverage']}, accuracy {ev['accuracy_when_covered']}).")
     return ws.rel(out)
 

@@ -94,7 +94,21 @@ def cmd_sync(args):
             print(f"{step} FAILED: {type(e).__name__}: {e}", file=sys.stderr)
             problems.append({"step": step, "error": f"{type(e).__name__}: {e}"[:300]})
 
-    if ws.opt(args.export, "sync.export"):
+    export_on = ws.opt(args.export, "sync.export")
+    within = ws.opt(args.skip_export_within, "sync.skip_export_within_hours") or 0
+    if export_on and within > 0:
+        # A VS Code automation (or a second scheduled task) right after the daily scheduled sync
+        # doesn't need to talk to Outlook again: the rest of the run works on that export.
+        from datetime import datetime
+
+        from kbmail.textutil import parse_dt
+
+        last = parse_dt((ws.last_run("export_mail") or {}).get("last_run"))
+        age_h = (datetime.now().astimezone() - last).total_seconds() / 3600 if last else None
+        if age_h is not None and age_h < within:
+            print(f"(export skipped: the last export finished {age_h:.1f} h ago, within {within:g} h)")
+            export_on = False
+    if export_on:
 
         def export():
             from kbmail import outlook
@@ -236,8 +250,8 @@ def cmd_kb(args):
         "prepare": lambda: kb.prepare_select(ws, ws.opt(args.batch_threads, "kb.select_batch_threads")),
         "import": lambda: kb.import_select(ws),
         "convert": lambda: kb.convert(ws, force=args.force),
-        "queue": lambda: kb.write_queue(ws),
-        "assemble": lambda: kb.assemble(ws),
+        "assemble": lambda: kb.assemble(ws, force=args.force),
+        "queue": lambda: kb.assemble(ws),  # name used by earlier versions
         "status": lambda: print(kb.status(ws)),
     }[args.action]()
 
@@ -248,14 +262,14 @@ def cmd_images(args):
     ws = _ws(args)
     if args.action == "import":
         images.import_descriptions(ws)
-        from kbmail.kb import write_queue
+        from kbmail.kb import assemble
 
-        write_queue(ws)
+        assemble(ws)
     elif args.action == "describe":
         images.interactive_describe(ws)
-        from kbmail.kb import write_queue
+        from kbmail.kb import assemble
 
-        write_queue(ws)
+        assemble(ws)
     elif args.action == "review":
         print(images.write_review_files(ws, images.load(ws)))
     elif args.action == "svg":
@@ -263,9 +277,9 @@ def cmd_images(args):
         images.process_svgs(ws, reg, force=args.force)
         images.save(ws, reg)
         images.write_review_files(ws, reg)
-        from kbmail.kb import write_queue
+        from kbmail.kb import assemble
 
-        write_queue(ws)
+        assemble(ws)
     else:
         print(images.counts(ws))
 
@@ -278,7 +292,7 @@ def cmd_svg2mermaid(args):
     res = convert(path.read_bytes(), path.name)
     text = res.digest if (args.digest or not res.is_simple) else res.mermaid + "\n"
     if args.output:
-        Path(args.output).write_text(text, encoding="utf-8")
+        Path(args.output).write_text(text, encoding="utf-8", newline="\n")
     else:
         print(text, end="")
     print(f"{res.kind}: {res.summary}", file=sys.stderr)
@@ -497,6 +511,8 @@ def cmd_git(args):
         if args.action == "setup":
             gitops.setup(ws)
             return 0
+        if args.action == "eol":
+            return gitops.eol(ws)
         return gitops.check(ws, staged=args.staged)
     except gitops.GitError as e:
         print(f"git: {e}", file=sys.stderr)
@@ -572,6 +588,12 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("sync", help="delta run: export, apply rules, prepare all Copilot queues, status")
     s.add_argument("--export", action=toggle, help="export from Outlook first (default: sync.export)")
     s.add_argument("--skip-export", dest="export", action="store_false", help="same as --no-export")
+    s.add_argument(
+        "--skip-export-within",
+        type=float,
+        metavar="HOURS",
+        help="skip the export if the last one finished less than HOURS ago (default: sync.skip_export_within_hours)",
+    )
     s.set_defaults(func=cmd_sync)
 
     s = sub.add_parser("show", help="print a message (or its whole thread)")
@@ -629,7 +651,12 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("kb", help="knowledge-base selection and conversion")
     s.add_argument("action", choices=["prepare", "import", "convert", "queue", "assemble", "status"])
     s.add_argument("--batch-threads", type=int, help="threads per batch (default: kb.select_batch_threads)")
-    s.add_argument("--force", action="store_true")
+    s.add_argument(
+        "--force",
+        action="store_true",
+        help="(convert) reconvert unchanged threads; (assemble) rebuild every raw file, "
+        "dropping summaries written by /kb-format in earlier versions",
+    )
     s.set_defaults(func=cmd_kb)
 
     s = sub.add_parser("images", help="image descriptions (vision-off workflow)")
@@ -706,8 +733,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--title", help="(import-text) chat title (default: the file name)")
     s.set_defaults(func=cmd_teams)
 
-    s = sub.add_parser("git", help="version the workspace safely: setup (init + pre-commit check) / check")
-    s.add_argument("action", choices=["setup", "check"])
+    s = sub.add_parser(
+        "git", help="version the workspace safely: setup (init + pre-commit check) / check / eol (CRLF -> LF)"
+    )
+    s.add_argument("action", choices=["setup", "check", "eol"])
     s.add_argument("--staged", action="store_true", help="(check) only what is staged for commit")
     s.set_defaults(func=cmd_git)
 
@@ -758,8 +787,10 @@ def main(argv=None) -> int:
 # Commands that change no state (a rebuilt cache is fine to lose), so they never wait for the lock.
 # `review` (interactive) is here too: a review session can last an hour, so instead of holding the
 # lock throughout it saves each answer under the lock, merged into the current labels.
-_NO_LOCK = {"init", "status", "show", "history", "mail", "svg2mermaid", "hook", "config", "git"}
+_NO_LOCK = {"init", "status", "show", "history", "mail", "svg2mermaid", "hook", "config"}
 _NO_LOCK_ACTIONS = {
+    ("git", "setup"),
+    ("git", "check"),  # also the pre-commit hook: must not wait for a running sync
     ("review", "interactive"),
     ("areas", "list"),
     ("areas", "pick"),  # may wait for the user's answer; takes the lock only to write kbmail.yaml

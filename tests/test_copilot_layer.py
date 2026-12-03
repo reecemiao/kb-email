@@ -143,3 +143,13 @@ def test_upgrade_removes_old_prompt_files_but_keeps_user_ones(ws_root):
     init_workspace(ws_root, upgrade=True)
     assert not (prompts / "kb-label.prompt.md").exists() and (prompts / "my-own.prompt.md").exists()
     assert not (ws_root / ".github/copilot-instructions.md").exists()
+
+
+def test_upgrade_removes_the_kb_format_skill(ws_root):
+    d = ws_root / ".github/skills/kb-format"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text('---\nname: "kb-format"\ndescription: "old"\n---\nold', encoding="utf-8")
+    (d / "summary-template.md").write_text("---\ntitle: <specific, searchable title; optional>\n---\n", "utf-8")
+    init_workspace(ws_root, upgrade=True)
+    assert not d.exists()
+    assert "kb-format" not in _skills(ws_root)

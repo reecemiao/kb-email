@@ -12,7 +12,7 @@ This file is refreshed by `kbmail init --upgrade`.
 | folder | what | in git? |
 |---|---|---|
 | `wiki/` | the knowledge base (pages, `index.md`, `log.md`, `SCHEMA.md`) | yes |
-| `raw/` | formatted sources the wiki is compiled from (`email/`, `teams/`, `notes/`, `web/`, `docs/`) | yes (except `raw/inbox/`) |
+| `raw/` | sources the wiki is compiled from (`email/`, `teams/`, `notes/`, `web/`, `docs/`) | yes (except `raw/inbox/`) |
 | `config/` | labeling rules, rules journal, people overrides | yes |
 | `kbmail.yaml` | settings | yes |
 | `AGENTS.md`, `.github/`, `.vscode/`, `.githooks/` | Copilot instructions, skills, agent, hook, editor settings, git hook | yes |
@@ -56,7 +56,7 @@ token), `state/index.jsonl` and the other export-bound state, `raw/inbox/` origi
 files extracted from mail.
 
 The `.gitignore` and `.gitattributes` content between the `kbmail managed` markers is refreshed
-on upgrade. Put your own rules outside the markers. To keep the formatted source threads out of
+on upgrade. Put your own rules outside the markers. To keep the mail and chat source threads out of
 the repo as well (wiki-only mode), uncomment `raw/email/` and `raw/teams/` in `.gitignore`.
 
 ### First push
@@ -69,6 +69,12 @@ git add -A
 git commit -m "Knowledge base snapshot"
 git push -u origin main
 ```
+
+If `git add` prints `warning: in the working copy of '…', CRLF will be replaced by LF the next time
+Git touches it`, the files were written with Windows line endings (by an older kbmail, or by an
+editor). Nothing is wrong with them, but `kbmail git eol` converts them to LF, and the warnings stop.
+After `kbmail init . --upgrade`, `.gitattributes` keeps text LF in the working copy too, and
+`.vscode/settings.json` makes VS Code save new files with LF.
 
 The pre-commit hook runs `kbmail git check --staged`. It blocks commits that contain raw exports,
 tokens, `.env`, extracted images, files over 5 MB, or text that still looks like a password, API
@@ -87,6 +93,22 @@ git push
 
 Review `git diff wiki/` before committing to see exactly what Copilot changed in the knowledge base.
 
+## Automations (VS Code Agents window)
+
+`.github/automations/` holds two VS Code agent automations. They run the Copilot half of the delta
+process on a schedule, so the queues are worked through before you open the chat:
+
+| file | when | what |
+|---|---|---|
+| `kbmail-delta.automation.md` | weekdays 08:50 and 13:50 | `kbmail sync`, then label proposals, KB selection, SVGs, wiki ingest, people |
+| `kbmail-weekly.automation.md` | Fridays 15:50 | wiki lint and self-healing, status report |
+
+Import each one in the Agents window: **Automations** → **Import Automation** (or drag the file onto
+the view). Then pick this folder as the workspace, the **KB Librarian** agent and a model, and
+enable it. Both run `unattended`: they never ask questions, and leave label review, images,
+questions and rule refreshes for you. Read the report in the automation's **History**. See the
+kbmail repository's `docs/copilot.md` for permissions and limits.
+
 ### Another machine, or restoring from GitHub
 
 ```powershell
@@ -95,7 +117,7 @@ cd C:\kb
 git config core.hooksPath .githooks
 kbmail init . --upgrade             # recreates local folders from the template
 kbmail export --days 30             # re-export mail; labels, KB choices and image descriptions re-attach
-kbmail kb convert                   # rebuilds work files for threads that were not formatted yet
+kbmail kb convert                   # rebuilds work files for threads whose raw file is out of date
 kbmail status
 ```
 

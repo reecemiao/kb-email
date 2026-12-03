@@ -21,10 +21,10 @@ Commands that change state wait for each other, so never run two kbmail commands
 |---|---|
 | `kbmail status [--json]` | counts, last runs, and the ordered "Next" list |
 | `kbmail config show [prefix]` | effective settings, their source (default / kbmail.yaml / environment) and variable name |
-| `kbmail sync [--no-export]` | delta run of every deterministic step, then status |
+| `kbmail sync [--no-export] [--skip-export-within HOURS]` | delta run of every deterministic step, then status; `--skip-export-within` skips Outlook when the last export is more recent |
 | `kbmail hook session-start` | JSON status context for the session-start hook (used by `.github/hooks/kbmail.json`) |
 | `kbmail init [path] [--upgrade]` | create a workspace, or refresh skills/agents/schema in it |
-| `kbmail git setup` / `kbmail git check [--staged]` | git init + pre-commit check / list problems (raw exports, tokens, secrets) before a commit |
+| `kbmail git setup` / `kbmail git check [--staged]` / `kbmail git eol` | git init + pre-commit check / list problems (raw exports, tokens, secrets) before a commit / convert CRLF to LF in tracked text files |
 
 ## Getting mail in
 
@@ -66,8 +66,8 @@ Commands that change state wait for each other, so never run two kbmail commands
 | `kbmail kb prepare [--batch-threads N]` | write `work/kb_select/batch_NNN.md` for threads needing assessment |
 | `kbmail kb import` | import selection results (questions go to `review/questions.yaml`) |
 | `kbmail kb convert [--force]` | markitdown conversion + images + boilerplate cleanup + redaction into `work/convert/` |
-| `kbmail kb queue` / `kbmail kb status` | refresh `work/convert/QUEUE.md` / counts |
-| `kbmail kb assemble` | build `raw/` files from each `work/convert/<thread>/summary.md` plus the converted mail |
+| `kbmail kb assemble [--force]` | build `raw/` files from the converted mail (run by `kb convert` and `images import`); `--force` rebuilds all |
+| `kbmail kb status` | counts |
 | `kbmail images status\|review\|describe\|import` | image descriptions workflow (`review/images/`) |
 | `kbmail images svg [--force]` | auto-convert pending SVGs (simple diagrams → `.mmd`, icons skipped, complex → `<id>.svg.md` digest) |
 | `kbmail svg2mermaid <file.svg> [-o out] [--digest]` | convert one SVG/.svgz; exit 0 = Mermaid, 3 = too complex (prints the digest) |

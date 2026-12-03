@@ -39,7 +39,7 @@ def write_chat_day(
     before = len(stored)
     for m in messages:
         stored[m["id"]] = m
-    raw_p.write_text(json.dumps(stored, ensure_ascii=False, indent=1), encoding="utf-8")
+    raw_p.write_text(json.dumps(stored, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
     msgs = sorted(stored.values(), key=lambda m: m["time"])
     me = ws.me_emails
     speakers = [m["from"] for m in msgs if m["from"].get("email", "").lower() not in me]

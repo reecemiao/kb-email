@@ -31,8 +31,8 @@ Open the raw SVG as text only for a detail the digest lacks, and read just the p
      description empty and add a question:
      `kbmail questions add "What does diagram <id> show?" --context "<context from the YAML>" --step kb-svg`.
 4. Keep labels verbatim, in their original language.
-5. Run `kbmail images import`, then `kbmail kb queue`.
+5. Run `kbmail images import` (it rebuilds the raw files that were waiting for these).
 
 To check an automatic conversion, compare `review/images/<id>.mmd` with its digest
-(`kbmail svg2mermaid review/images/<id>.svg --digest`). Fix the `.mmd` if needed before
-`/kb-format` uses it.
+(`kbmail svg2mermaid review/images/<id>.svg --digest`). Fix the `.mmd` if needed and run
+`kbmail kb assemble`: the raw file is rebuilt with it.

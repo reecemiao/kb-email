@@ -122,6 +122,7 @@ def ingest(ws: Workspace, fetch: bool = True, log=print) -> dict:
                 p.write_text(
                     dump_frontmatter({"source_url": url, "fetched": now_iso(), "question": q["id"]}, text),
                     encoding="utf-8",
+                    newline="\n",
                 )
                 body.append(f"- linked page saved: [{url}]({'../web/' + p.name})")
                 pages += 1
@@ -131,9 +132,9 @@ def ingest(ws: Workspace, fetch: bool = True, log=print) -> dict:
     p.parent.mkdir(parents=True, exist_ok=True)
     if p.exists():
         prev = p.read_text(encoding="utf-8").rstrip() + "\n\n"
-        p.write_text(prev + "\n".join(body[3:]), encoding="utf-8")
+        p.write_text(prev + "\n".join(body[3:]), encoding="utf-8", newline="\n")
     else:
-        p.write_text("\n".join(body), encoding="utf-8")
+        p.write_text("\n".join(body), encoding="utf-8", newline="\n")
     save(ws, qs)
     ws.record_run("questions_ingest", answers=len(todo), pages=pages)
     log(f"Ingested {len(todo)} answer(s) into {ws.rel(p)}; fetched {pages} page(s) into raw/web/.")

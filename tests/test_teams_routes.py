@@ -2,6 +2,8 @@
 
 from datetime import datetime
 
+import pytest
+
 from kbmail import teams
 from kbmail.convert import file_to_markdown, vtt_to_markdown
 from kbmail.importers import import_eml
@@ -37,7 +39,7 @@ def test_import_text_links_speakers_to_mail_contacts(ws, mailbox, tmp_path):
     f = tmp_path / "Payment cut-over.txt"
     f.write_text("[10/27/2026 9:30 AM] Sarah Tanaka: Freeze starts on 11/14\n", encoding="utf-8")
     r = teams.import_text(ws, [str(f)], log=quiet)
-    assert r == {"messages": 1, "records": 1}
+    assert r == {"messages": 1, "new": 1, "records": 1}
     rec = next(x for x in message_index(ws).all() if x["source"] == "teams")
     assert rec["subject"] == "Payment cut-over" and rec["from"]["email"] == "sarah@contoso.com"
     teams.import_text(ws, [str(f)], log=quiet)  # re-importing the same paste is a no-op
@@ -55,3 +57,149 @@ def test_vtt_transcript_to_markdown(tmp_path):
     p = tmp_path / "meeting.vtt"
     p.write_text(vtt, encoding="utf-8")
     assert file_to_markdown(p)[0] == md
+
+
+# The chat list's screen-reader labels: one long line in the copy.
+LABELS = (
+    "Unread messageLast messageGroup chatMeeting chatChatPersonal at mentionEveryone at mention"
+    "ImportantUrgentDraftDraftMutedMeeting in progressMeet now in progressYou can't send messag"
+    "es because you are not a member of the chat.You cannot send messages to this botPrivateSha"
+    "redHas context menuChannel at mentionTeam at mentionPersonal at mentionUnreadUnreadMeeting"
+    " in progressUnreadChannelTeamHas pinned messagesSee moreCommunityTemporarily shownHas cont"
+    "ext menuBadged chatBadged chats"
+)
+
+# What Ctrl+A, Ctrl+C in a new-Teams chat copies (layout from a real copy; names and text replaced).
+WINDOW = """1 chat with new messages
+Has context menu
+Chat
+
+
+
+
+Unread
+Chats
+Meeting chats
+{labels}
+Has context menu
+Ken Ito
+
+Chat
+
+Shared
+
+Recap
+
+Has context menu
+
+
+
+
+Message List
+but copilot helped to outline the relations... by Taro Yamada
+11/24 5:58 PM
+Taro Yamada
+
+but copilot helped to outline the relationships
+
+sure. copilot will help you in future. wait... by Ken Ito
+Ken Ito
+11/24 6:00 PM
+
+sure. copilot will help you in future. wait for that to go live
+
+
+❤️
+1 Heart reaction.
+
+image by Ken Ito
+Ken Ito
+11/25 11:19 AM
+
+image
+
+Hi Ken, here is the original drawio file. ... by Taro Yamada, has an attachment.
+11/25 11:25 AM
+Taro Yamada
+
+Hi Ken, here is the original drawio file.
+The flow was reviewed by Ken Ito
+settlement-flow.drawio
+""".replace("{labels}", LABELS)
+THU = datetime(2026, 12, 3, 10, 0).astimezone()  # the day of the copy
+
+
+def test_parse_ctrl_a_copy_of_a_teams_chat():
+    title, msgs = teams.parse_teams_window(WINDOW, THU)
+    assert title == "Ken Ito"
+    assert [(m["name"], m["time"][:16]) for m in msgs] == [
+        ("Taro Yamada", "2026-11-24T17:58"),
+        ("Ken Ito", "2026-11-24T18:00"),
+        ("Ken Ito", "2026-11-25T11:19"),
+        ("Taro Yamada", "2026-11-25T11:25"),
+    ]
+    assert msgs[0]["text"] == "but copilot helped to outline the relationships"
+    assert msgs[1]["text"] == "sure. copilot will help you in future. wait for that to go live"  # reaction gone
+    assert msgs[2]["text"] == "image"
+    # A line ending in "by <someone>" inside a message doesn't start a new one.
+    assert msgs[3]["text"].splitlines() == [
+        "Hi Ken, here is the original drawio file.",
+        "The flow was reviewed by Ken Ito",
+        "settlement-flow.drawio",
+    ]
+    assert teams.parse_teams_window("[10/27/2026 9:30 AM] Ken: hi", THU) == (None, [])  # not this format
+
+
+def test_relative_teams_timestamps():
+    assert teams._parse_ts("Yesterday 9:05 AM", THU).isoformat()[:16] == "2026-12-02T09:05"
+    assert teams._parse_ts("Monday 3:15 PM", THU).isoformat()[:16] == "2026-11-30T15:15"
+    assert teams._parse_ts("4:40 PM", THU).isoformat()[:16] == "2026-12-03T16:40"
+    jan = datetime(2027, 1, 2, 9, 0).astimezone()
+    assert teams._parse_ts("12/30 5:00 PM", jan).isoformat()[:16] == "2026-12-30T17:00"  # last year's
+
+
+def test_copying_a_chat_again_adds_only_new_messages(ws, mailbox):
+    import_eml(ws, [str(mailbox)], log=quiet)  # me = Taro Yamada <taro@contoso.com>
+    lines = []
+    r = teams.import_chat_text(ws, WINDOW, THU, log=lines.append)
+    assert (r["title"], r["messages"], r["new"], r["days"]) == ("Ken Ito", 4, 4, 2)
+    recs = sorted((x for x in message_index(ws).all() if x["source"] == "teams"), key=lambda x: x["date"])
+    assert [x["subject"] for x in recs] == ["Ken Ito", "Ken Ito"] and recs[0]["from"]["name"] == "Ken Ito"
+
+    # Two days later the same chat is copied again: Teams now shows weekday names for those days,
+    # and there is one new message. Only that one is added.
+    later = WINDOW
+    for old, rel in (("11/24 ", "Tuesday "), ("11/25 ", "Wednesday ")):
+        later = later.replace(old, rel)
+    later += "\nfound it, thanks... by Ken Ito\nKen Ito\nYesterday 9:05 AM\n\nfound it, thanks\n"
+    friday = datetime(2026, 11, 27, 10, 0).astimezone()
+    r = teams.import_chat_text(ws, later, friday, log=lines.append)
+    assert (r["messages"], r["new"]) == (5, 1) and "4 already imported" in lines[-1]
+    assert len([x for x in message_index(ws).all() if x["source"] == "teams"]) == 3
+    assert teams.import_chat_text(ws, later, friday, log=quiet)["new"] == 0  # copying it a third time: nothing
+
+
+def test_duplicates_already_stored_are_removed(ws):
+    import json
+
+    teams.import_chat_text(ws, WINDOW, THU, log=quiet)
+    raw = next(ws.path("data/messages/teams/_raw").rglob("2026-11-24.json"))
+    stored = json.loads(raw.read_text(encoding="utf-8"))
+    dup = dict(next(iter(stored.values())))
+    stored["p-older-import"] = {**dup, "id": "p-older-import", "text": dup["text"] + "  "}  # same message, other id
+    raw.write_text(json.dumps(stored), encoding="utf-8")
+    lines = []
+    r = teams.import_chat_text(ws, WINDOW, THU, log=lines.append)
+    assert r["removed"] == 1 and "removed 1 duplicate(s)" in lines[-1]
+    assert len(json.loads(raw.read_text(encoding="utf-8"))) == 2
+
+
+def test_paste_reads_the_clipboard(ws, monkeypatch):
+    monkeypatch.setattr(teams, "read_clipboard", lambda: WINDOW)
+    r = teams.paste(ws, dry_run=True, log=quiet)
+    assert (r["messages"], r["new"]) == (4, 4) and not ws.path("data/messages/teams/_raw").exists()
+    assert teams.paste(ws, log=quiet)["new"] == 4
+    assert teams.paste(ws, log=quiet)["new"] == 0
+    monkeypatch.setattr(teams, "read_clipboard", lambda: "   ")
+    with pytest.raises(RuntimeError, match="Ctrl\\+A"):
+        teams.paste(ws, log=quiet)

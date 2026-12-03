@@ -437,10 +437,17 @@ def cmd_teams(args):
     from kbmail import teams
 
     ws = _ws(args)
-    if not args.paths:
-        print("give the text file(s) you pasted the chat into", file=sys.stderr)
-        return 2
-    teams.import_text(ws, args.paths, title=args.title)
+    try:
+        if args.action == "paste":
+            teams.paste(ws, title=args.title, dry_run=args.dry_run)
+            return 0
+        if not args.paths:
+            print("give the text file(s) you pasted the chat into", file=sys.stderr)
+            return 2
+        teams.import_text(ws, args.paths, title=args.title, dry_run=args.dry_run)
+    except RuntimeError as e:
+        print(f"teams: {e}", file=sys.stderr)
+        return 1
 
 
 HOOK_STDIN_TIMEOUT = 2.0  # seconds; a runtime that leaves stdin open must not stall the session
@@ -727,10 +734,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("path")
     s.set_defaults(func=cmd_draft_outlook)
 
-    s = sub.add_parser("teams", help="Teams chats: import chats copied from the Teams window")
-    s.add_argument("action", choices=["import-text"])
-    s.add_argument("paths", nargs="*", help="text files with a pasted chat each")
-    s.add_argument("--title", help="(import-text) chat title (default: the file name)")
+    s = sub.add_parser("teams", help="Teams chats: import a chat copied with Ctrl+A, Ctrl+C (paste) or saved to files")
+    s.add_argument("action", choices=["paste", "import-text"])
+    s.add_argument("paths", nargs="*", help="(import-text) text files with a copied chat each")
+    s.add_argument("--title", help="chat name (default: the name in the copied text, else the file name)")
+    s.add_argument("--dry-run", action="store_true", help="show what would be imported, write nothing")
     s.set_defaults(func=cmd_teams)
 
     s = sub.add_parser(

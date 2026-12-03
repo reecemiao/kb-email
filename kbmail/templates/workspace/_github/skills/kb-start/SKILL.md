@@ -14,9 +14,9 @@ user whenever a stage needs them (marked USER).
 2. Export: ask how many days, then run `kbmail export --days <n>` (default Inbox + Sent Items, no
    subfolders; mention `--include-subfolders`, `--all-folders`, `--folder`). On non-Windows machines the
    user can use `kbmail import-eml <folder>` instead.
-   Optional, Teams chats (docs/teams.md): `kbmail teams import-text <file>` for chats the user
-   copied from the Teams window, and meeting transcripts or files shared in chats dropped into
-   `raw/inbox/`.
+   Optional, Teams chats (docs/teams.md): the user opens a chat, presses Ctrl+A and Ctrl+C, then
+   runs `kbmail teams paste` (repeat per chat; copying a chat again adds only new messages).
+   Meeting transcripts and files shared in chats go into `raw/inbox/`.
 3. Areas, if the user chose proposals: follow `/kb-areas` (USER picks the areas).
    Labeling: `kbmail label prepare`, then follow `/kb-label` for every batch, then `kbmail label import`.
 4. USER: ask the user to run `kbmail review` in a terminal (interactive; or `kbmail review export-csv`

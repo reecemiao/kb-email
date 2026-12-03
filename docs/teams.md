@@ -9,25 +9,46 @@ that reads chat messages (DLP). So kbmail imports what you bring over yourself:
 
 | what | how | effort |
 |---|---|---|
-| **Chats** | copy from the Teams window, `kbmail teams import-text` | per chat |
+| **Chats** | in the chat Ctrl+A, Ctrl+C, then `kbmail teams paste` | per chat |
 | **Meeting transcripts** | download `.vtt` / `.docx`, drop into `raw/inbox/` | per meeting |
 | **Files shared in chats** | from OneDrive, drop into `raw/inbox/` | per file |
 
-## Pasted chat text
+## Copied chats
 
-Open the chat, select the messages (or Ctrl+A in the message pane), copy, and paste into a text
-file named after the chat. Then:
+1. In Teams, open the chat, click into its messages, then press **Ctrl+A** and **Ctrl+C**.
+   Scroll up first if you want older messages: only what Teams has loaded gets copied.
+2. Run:
 
 ```powershell
-kbmail teams import-text "C:\kb\raw\inbox\Payment cut-over.txt"      # title = file name, or --title
+kbmail teams paste --dry-run     # optional: shows the chat's name and how many messages are new
+kbmail teams paste
 ```
 
-The parser understands the common copy formats: `[10/27/2026 9:30 AM] Name: text`,
-`Name` / `time` / `text` on separate lines, ISO-style dates (`2026/10/27 9:30`), and Chinese
-dates and times (`2026年10月27日 下午 1:05`). Text it can't split becomes one message. Speakers are
-matched to email addresses already seen in your mail, so people inference links them up.
-Re-importing the same paste (or an overlapping one) doesn't create duplicates, so you can paste a
-chat again later and only the new messages are added.
+```
+  Jeff T B LI: 42 message(s) copied, 3 new, 39 already imported, 2026-11-24 to 2026-12-03
+```
+
+What it does with the copied text:
+
+- **Chat name:** taken from the copy (the name above the chat's tabs). Every copy of the same chat
+  lands in the same place. `--title "..."` overrides it.
+- **Messages:** found under `Message List`. Each one has a summary line (`... by <name>`), the
+  name and time, then the text. The chat list, tab names and other window labels are ignored.
+  Reactions (`1 Heart reaction.`) and `Edited` marks are dropped.
+- **Times:** `11/24 5:58 PM`, `Yesterday 9:05 AM`, `Monday 3:15 PM` and `4:40 PM` (today) are all
+  understood, counted back from the day of the copy. A date without a year is never in the
+  future, so `12/30` copied in January is last year's.
+- **No duplicates:** a message counts as already imported when the same person wrote the same
+  text in the same minute. Copying a chat again adds only the new messages. Duplicates already
+  stored, for example from an earlier copy under a different id, are removed when that day is
+  written again.
+- **People:** speakers are matched to e-mail addresses already seen in your mail, so people
+  inference links them up.
+
+`kbmail teams import-text <file>...` does the same for copies saved to text files (the chat name
+falls back to the file name). It also reads older copy formats: `[10/27/2026 9:30 AM] Name: text`,
+`Name` / `time` / `text` on separate lines, ISO-style dates (`2026/10/27 9:30`) and Chinese dates
+(`2026年10月27日 下午 1:05`). Text it can't split becomes one message.
 
 ## Meeting transcripts
 

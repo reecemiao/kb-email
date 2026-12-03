@@ -19,7 +19,7 @@ Nothing needs an API key: the only LLM is the Copilot you already have in VS Cod
 ```mermaid
 flowchart LR
   OL["Outlook (pywin32)"] -->|kbmail export| D["data/messages + state/index.jsonl"]
-  TM["Teams (pasted chats)"] -->|kbmail teams import-text| D
+  TM["Teams (copied chats)"] -->|kbmail teams paste| D
   D -->|rules.yaml| L{labels}
   D -->|/kb-label| L
   L -->|kbmail review| C[confirmed labels]
@@ -185,7 +185,7 @@ outlook:
 review:
   accept_above: 0.95
 sync:
-  teams: true
+  warn_after_days: 3
 ```
 
 `kbmail config show [prefix]` prints every setting with its effective value, where it came from
@@ -347,8 +347,10 @@ The same pipeline works on Teams chats: each chat-day becomes one record (`sourc
 no automatic route here, because Graph, an Exchange Online mailbox and the Power Automate action
 that reads chats are all blocked. So:
 
-- **Pasted text:** copy a chat from the Teams window and run `kbmail teams import-text <file>`.
-  Pasting the same chat again later adds only the new messages.
+- **Copied chats:** in a chat, press Ctrl+A and Ctrl+C, then run `kbmail teams paste`. It finds the
+  chat's name and its messages in what was copied, and adds only messages it doesn't have yet, so
+  copying the same chat again later is safe. `kbmail teams import-text <file>` does the same
+  for copies saved to files.
 - **Meeting transcripts** (`.vtt`/`.docx`) and **files shared in chats** (from OneDrive) go into
   `raw/inbox/` for `kbmail raw import`.
 

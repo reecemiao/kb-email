@@ -32,7 +32,8 @@ Commands that change state wait for each other, so never run two kbmail commands
 |---|---|
 | `kbmail export [--days N] [--include-subfolders] [--all-folders] [--folder F]... [--no-calendar] [--calendar-only] [--force]` | Outlook mail + calendar (Windows); delta by default |
 | `kbmail import-eml <file-or-folder>...` | import saved .eml files |
-| `kbmail teams import-text <file.txt>... [--title T]` | import chats copied from the Teams window as chat-day records |
+| `kbmail teams paste [--title T] [--dry-run]` | import the Teams chat on the clipboard (Ctrl+A, Ctrl+C in the chat); adds only messages not imported yet |
+| `kbmail teams import-text <file.txt>... [--title T] [--dry-run]` | the same for copied chats saved to text files |
 
 ## Reading mail
 

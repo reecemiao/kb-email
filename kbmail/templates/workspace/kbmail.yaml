@@ -8,7 +8,9 @@ me:
   emails: []               # ALL your SMTP addresses, e.g. [taro.yamada@contoso.com]
 
 # The areas you want mail sorted into. Everything else becomes "others".
-# A good description + keywords make Copilot's first labeling pass much better.
+# Copilot labels every message from these names, descriptions and keywords, so their wording matters.
+# When you keep correcting its labels, `kbmail status` says area calibration is due: /kb-calibrate
+# then proposes better descriptions and keywords from your corrections.
 # Or leave the placeholders and let Copilot propose areas from your mail after the export:
 # `kbmail areas discover`, then /kb-areas, then `kbmail areas pick` writes your choice here.
 areas:
@@ -38,19 +40,18 @@ outlook:
 labeling:
   batch_size: 40           # messages per Copilot labeling batch
   preview_chars: 1000
-  rule_threshold: 2.0      # default threshold if rules.yaml doesn't set one
   inherit_thread: true     # a reply in a mail thread whose confirmed labels agree gets them without Copilot
 
 cleanup:
   boilerplate: true        # drop signatures, disclaimers, external-sender banners, meeting-join blocks
   extra_patterns: []       # extra regexes; a matching paragraph is dropped, e.g. ["(?i)sent from my iphone"]
 
-rules:
-  refresh_every_days: 14           # rules refresh is "due" after this many days...
-  refresh_after_new_confirmed: 50  # ...or after this many newly confirmed labels
+calibration:
+  after_corrections: 10      # area calibration is "due" after this many corrected Copilot labels...
+  min_correction_rate: 0.1   # ...if they are at least this share of the Copilot labels you reviewed
 
 kb:
-  include_auto_labels: true  # rule-labeled (not reviewed) mail can feed the KB
+  include_auto_labels: true  # mail labeled like its thread (not reviewed itself) can feed the KB
   message_chars: 6000
 
 copilot:

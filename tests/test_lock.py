@@ -90,9 +90,9 @@ def test_review_keeps_what_other_commands_write_meanwhile(ws, tmp_path):
     def answer(prompt):
         calls.append(prompt)
         if len(calls) == 1:
-            # While the user looks at the first message, the scheduled sync labels a new one by rule.
+            # While the user looks at the first message, the scheduled sync labels a new one like its thread.
             current = load_labels(ws)
-            set_label(current, c, ["infra"], "auto", "rule", None, "rule r1")
+            set_label(current, c, ["infra"], "auto", "thread", None, "thread: same labels")
             save_labels(ws, current)
             return ""  # accept the first proposal
         return "2"  # second message: set to area 2

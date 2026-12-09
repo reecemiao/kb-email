@@ -1,11 +1,11 @@
 ---
 name: "kb-sync"
-description: "Delta update of the whole workspace: runs `kbmail sync` and works through every due queue (labels, rules, KB selection, images, wiki, people, triage). Use when the user asks to update, sync, catch up, or process new mail."
+description: "Delta update of the whole workspace: runs `kbmail sync` and works through every due queue (labels, area calibration, KB selection, images, wiki, people, triage). Use when the user asks to update, sync, catch up, or process new mail."
 ---
 Bring the workspace up to date, working only on deltas.
 
 1. Run `kbmail sync` (add `--skip-export` if the user already exported or is not on Windows). It
-   exports new mail, applies the rules, prepares all queues and prints `kbmail status`.
+   exports new mail, prepares all queues and prints `kbmail status`.
    - Exit code `1`, or a "Next" item starting with `WARNING:`: an export step failed (Outlook closed,
      Teams sign-in expired, VPN down) or no mail was exported for days. Tell the user what failed and
      what to fix first; the queues below still hold what was exported before, so you can go on.
@@ -14,8 +14,8 @@ Bring the workspace up to date, working only on deltas.
 2. Work through the "Next" list from the status output, in order, using the matching skill:
    - labeling batches → `/kb-label`, then `kbmail label import`
    - proposed labels → ask the user to run `kbmail review` (only the new proposals are shown); also
-     suggest spot-checking rule and thread labels with `kbmail review --source auto` now and then
-   - rules due → `/kb-rules` (read `config/rules_journal.md` first: build on previous conclusions)
+     suggest spot-checking thread labels with `kbmail review --source auto` now and then
+   - area calibration due → `/kb-calibrate` (it builds on `config/areas_journal.md`)
    - KB selection → `/kb-select`, `kbmail kb import`, `kbmail kb convert`
    - images/SVG → `/kb-svg`, `/kb-images` or ask the user
    - questions → remind the user about `review/questions.yaml`, then `kbmail questions ingest`
@@ -33,8 +33,8 @@ scheduled Copilot CLI run), nobody is there to answer. Then:
   hour ago, Outlook isn't asked again.
 - Never ask questions or wait for an answer. Everything that belongs to the user is skipped and
   listed in the final report: `kbmail review`, image descriptions without vision, answers in
-  `review/questions.yaml`, and `/kb-rules` (a rules refresh changes how all future mail is labeled,
-  so it runs in an interactive session).
+  `review/questions.yaml`, and `/kb-calibrate` (it rewrites the areas every future label depends on,
+  so it runs in an interactive session where the user approves it).
 - Do the rest as usual: `/kb-label`, `/kb-select` with `kbmail kb convert`, `/kb-svg`, `/kb-images`
   (vision on), `/kb-wiki-ingest`, `/kb-people`, `/kb-wiki-lint`. In `/kb-wiki-lint`, a contradiction
   or duplicate you are not sure about goes into the report instead of a question.

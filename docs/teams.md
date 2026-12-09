@@ -1,7 +1,7 @@
 # Teams chats
 
 Teams chats feed the same pipeline as email. Each chat-day becomes one record (`source: teams`,
-thread = the chat), so labeling, rules, KB selection, people inference and the wiki work unchanged.
+thread = the chat), so labeling, KB selection, people inference and the wiki work unchanged.
 
 There is no automatic route. Every way to read chats automatically is blocked here: Graph for
 user tools, an Exchange Online mailbox (the mailbox is on-premises), and the Power Automate action

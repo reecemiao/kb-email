@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from kbmail import areas, images, kb, questions, rules, wiki
+from kbmail import areas, calibrate, images, kb, questions, wiki
 from kbmail.labels import label_counts, load_labels
 from kbmail.records import calendar_index, message_index
 from kbmail.textutil import parse_dt
@@ -20,7 +20,7 @@ def collect(ws: Workspace) -> dict:
     label_results = [n for n, b in open_label_batches.items() if ws.path(b["result"]).exists()]
     sel_batches = ws.load_json("state/kb_select_batches.json", {"open": {}})["open"]
     sel_results = [n for n, b in sel_batches.items() if ws.path(b["result"]).exists()]
-    rules_due, rules_why = rules.due(ws)
+    cal = calibrate.status(ws)
     img = images.counts(ws)
     img_pending = img.get("image:pending", 0)
     svg_pending = img.get("svg:pending", 0)
@@ -40,8 +40,7 @@ def collect(ws: Workspace) -> dict:
         "unlabeled": unlabeled,
         "label_batches_open": len(open_label_batches),
         "label_results_ready": label_results,
-        "rules_due": rules_due,
-        "rules_why": rules_why,
+        "calibration": cal,
         "kb": kbs,
         "kb_select_open": len(sel_batches),
         "kb_select_results_ready": sel_results,
@@ -107,13 +106,19 @@ def next_actions(ws: Workspace, s: dict) -> list[str]:
     elif s["label_batches_open"]:
         out.append(f"Copilot: run `/kb-label` ({s['label_batches_open']} batch(es) in work/labeling/).")
     elif s["unlabeled"]:
-        out.append(f"{s['unlabeled']} unlabeled message(s): `kbmail label apply-rules` then `kbmail label prepare`.")
+        out.append(f"{s['unlabeled']} unlabeled message(s): `kbmail label prepare`, then Copilot `/kb-label`.")
     if s["labels"].get("proposed"):
         out.append(
             f"Review {s['labels']['proposed']} proposed label(s): `kbmail review` (or `kbmail review export-csv`)."
         )
-    if s["rules_due"]:
-        out.append(f"Refresh rules ({s['rules_why']}): `kbmail rules prepare`, then Copilot `/kb-rules`.")
+    cal = s["calibration"]
+    if cal["result_ready"]:
+        out.append("Apply Copilot's area calibration: `kbmail calibrate import`.")
+    elif cal["due"]:
+        out.append(
+            f"Calibrate the areas' descriptions and keywords ({cal['why']}): `kbmail calibrate prepare`, "
+            "then Copilot `/kb-calibrate`."
+        )
     if s["kb_select_results_ready"]:
         out.append("Import KB selection: `kbmail kb import`.")
     elif s["kb_select_open"]:
@@ -154,7 +159,7 @@ def hook_context(ws: Workspace) -> str:
         f"kbmail workspace {ws.root} - state at session start:",
         f"- messages {s['messages']}, calendar events {s['calendar_events']}, unlabeled {s['unlabeled']}, "
         f"labels {s['labels'] or '-'}",
-        f"- rules: {'refresh DUE, ' if s['rules_due'] else ''}{s['rules_why']}",
+        f"- area calibration: {'DUE, ' if s['calibration']['due'] else ''}{s['calibration']['why']}",
         f"- KB: {s['kb']}; waiting for a raw file {s['unassembled_threads']}; images pending {s['images_pending']}, "
         f"SVGs for /kb-svg {s['svg_pending']}; questions {s['questions'] or '-'}",
         f"- wiki: {s['wiki']}",
@@ -171,7 +176,7 @@ def print_status(ws: Workspace, log=print) -> dict:
     log(f"Workspace: {ws.root}")
     log(f"Messages: {s['messages']}  calendar events: {s['calendar_events']}  unlabeled: {s['unlabeled']}")
     log(f"Labels: {s['labels'] or '-'}")
-    log(f"Rules: {'DUE - ' if s['rules_due'] else ''}{s['rules_why']}")
+    log(f"Area calibration: {'DUE - ' if s['calibration']['due'] else ''}{s['calibration']['why']}")
     log(f"KB: {s['kb']}  waiting for a raw file: {s['unassembled_threads']}")
     log(f"Images: {s['images'] or '-'}  questions: {s['questions'] or '-'}")
     log(f"Wiki: {s['wiki']}")

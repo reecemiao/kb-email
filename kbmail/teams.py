@@ -5,7 +5,7 @@ chats copied from the Teams window: `kbmail teams paste` reads what Ctrl+A, Ctrl
 chat, and `kbmail teams import-text` reads the same kind of text from files. Messages already
 imported are recognised (same speaker, minute and text) and not added again.
 
-Because chat-days become ordinary records (source: teams), labeling, rules,
+Because chat-days become ordinary records (source: teams), labeling, area calibration,
 KB selection, people inference and the wiki all work on Teams unchanged.
 """
 

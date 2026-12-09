@@ -1,6 +1,6 @@
 ---
 name: "kb-start"
-description: "Guided first run of a kbmail workspace: configure areas, export mail, label, review, rules, KB selection, images, questions, wiki, style. Use when the user sets up kbmail for the first time or asks how to get started."
+description: "Guided first run of a kbmail workspace: configure areas, export mail, label, review, area calibration, KB selection, images, questions, wiki, style. Use when the user sets up kbmail for the first time or asks how to get started."
 disable-model-invocation: true
 ---
 Guide the user through the first full run of this workspace, one stage at a time. Before each stage run
@@ -21,7 +21,8 @@ user whenever a stage needs them (marked USER).
    Labeling: `kbmail label prepare`, then follow `/kb-label` for every batch, then `kbmail label import`.
 4. USER: ask the user to run `kbmail review` in a terminal (interactive; or `kbmail review export-csv`
    for Excel). Wait until they say they are done.
-5. Rules: follow `/kb-rules`.
+5. Area calibration: if the user corrected many labels (`kbmail calibrate` says it is due), follow
+   `/kb-calibrate` so the next labeling pass gets the areas right.
 6. KB selection: `kbmail kb prepare`, follow `/kb-select`, `kbmail kb import`, `kbmail kb convert`.
 7. Images and diagrams: if `kbmail status` lists pending images, follow `/kb-svg` for SVGs; for bitmaps
    follow `/kb-images` when vision is enabled, otherwise USER: fill `review/images/descriptions.yaml`

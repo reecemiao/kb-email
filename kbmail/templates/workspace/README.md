@@ -13,7 +13,7 @@ This file is refreshed by `kbmail init --upgrade`.
 |---|---|---|
 | `wiki/` | the knowledge base (pages, `index.md`, `log.md`, `SCHEMA.md`) | yes |
 | `raw/` | sources the wiki is compiled from (`email/`, `teams/`, `notes/`, `web/`, `docs/`) | yes (except `raw/inbox/`) |
-| `config/` | labeling rules, rules journal, people overrides | yes |
+| `config/` | areas journal (calibrations), people overrides | yes |
 | `kbmail.yaml` | settings | yes |
 | `AGENTS.md`, `.github/`, `.vscode/`, `.githooks/` | Copilot instructions, skills, agent, hook, editor settings, git hook | yes |
 | `review/` | your to-do area: questions, image descriptions, Mermaid conversions | answers, descriptions and `.mmd` only |
@@ -41,12 +41,12 @@ that lets delta runs continue on another machine:
 - the setup: `kbmail.yaml`, `config/`, `AGENTS.md`, `.github/`, `.vscode/`,
   `.githooks/`, `.gitignore`, `.gitattributes`
 - the decisions and delta state:
-  - `state/labels.json`: your confirmed labels, the ground truth for rules
+  - `state/labels.json`: your confirmed labels, the ground truth area calibration measures Copilot against
   - `state/kb_selection.json`, `state/kb_convert.json`: which threads feed the KB and where
   - `state/images.json`: image descriptions
   - `state/wiki_manifest.json`, `state/wiki_snapshots/`, `state/wiki_audit.jsonl`: which raw files
     the wiki already contains, and the base for diffs
-  - `state/rules_history/`, `state/runs.json`: rule versions and the last run of each step
+  - `state/areas_history/`, `state/runs.json`: the areas before each calibration and the last run of each step
 
 Ids are derived from the mail itself (Internet Message-ID, conversation, content hash), so these
 files line up again after a fresh export on another machine.
@@ -106,7 +106,7 @@ process on a schedule, so the queues are worked through before you open the chat
 Import each one in the Agents window: **Automations** → **Import Automation** (or drag the file onto
 the view). Then pick this folder as the workspace, the **KB Librarian** agent and a model, and
 enable it. Both run `unattended`: they never ask questions, and leave label review, images,
-questions and rule refreshes for you. Read the report in the automation's **History**. See the
+questions and area calibration for you. Read the report in the automation's **History**. See the
 kbmail repository's `docs/copilot.md` for permissions and limits.
 
 ### Another machine, or restoring from GitHub

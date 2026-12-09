@@ -8,7 +8,8 @@ Label every open batch in `work/labeling/` (files `batch_NNN.md` without a match
 For each batch:
 1. Read the whole batch file. It lists the areas (with descriptions/keywords) and the messages.
 2. For each message decide the area(s). Judge by what the message is *about*, not by who sent it alone:
-   - use the subject, the text, the participants and attachments; rule scores are only hints
+   - use the subject, the text, the participants and attachments; read each area's description and
+     keywords closely: they are the user's own definition of the area
    - a `--- quoted: ... ---` block is mail the message forwards or replies to that is not exported on its
      own: it is part of this message's content (an "FYI" forward is about what it forwards)
    - `[quoted: ... = message <id>, exported separately, labels: ...]` points to mail labeled elsewhere;

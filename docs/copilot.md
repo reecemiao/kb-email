@@ -34,7 +34,7 @@ Use **Chat: Open Customizations** to see everything VS Code loaded. Right-click 
 | `/kb-sync` | delta run: `kbmail sync`, then every due queue |
 | `/kb-areas` | propose areas from a mail digest; the user picks them (`kbmail areas pick`) |
 | `/kb-label` | label batches → `*.result.jsonl` |
-| `/kb-rules` | write/refresh `config/rules.yaml`, evaluate, commit, journal |
+| `/kb-calibrate` | sharpen area descriptions and keywords from your label corrections; `kbmail calibrate import` writes them |
 | `/kb-select` | choose KB threads, raise questions |
 | `/kb-images` | describe images (vision on) |
 | `/kb-svg` | SVGs kbmail could not convert itself → Mermaid or description, from text digests (no vision needed) |
@@ -117,7 +117,7 @@ knowledge base never contains silent "[image]" holes.
 
 ## Model and context tips
 
-* Use a strong model for `/kb-rules`, `/kb-wiki-ingest` and `/kb-people`. A fast model is fine for
+* Use a strong model for `/kb-calibrate`, `/kb-wiki-ingest` and `/kb-people`. A fast model is fine for
   `/kb-label`, and a general-purpose one for `/kb-select`. The README has a
   [table per step](../README.md#which-model-for-which-step). A custom agent or handoff can pin a
   model if you want it fixed.
@@ -157,7 +157,7 @@ How they fit the delta process:
   and ingests the threads you confirmed in between.
 * `unattended` in the prompt switches the KB Librarian and `/kb-sync` to their unattended rules: no
   questions, no waiting, no drafts, commits, pushes or web pages. Steps that belong to you (label
-  review, image descriptions without vision, `review/questions.yaml`, `/kb-rules`) are skipped and
+  review, image descriptions without vision, `review/questions.yaml`, `/kb-calibrate`) are skipped and
   listed in the final report, which you read in the automation's **History**.
 
 What the files can't carry, and what to choose in the form after **Import Automation**:

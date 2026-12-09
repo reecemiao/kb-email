@@ -69,7 +69,7 @@ def test_gitignore_tracks_knowledge_and_keeps_the_mailbox_out(populated):
         "README.md",
         "wiki/SCHEMA.md",
         "raw/email/payments/x.md",
-        "config/rules.yaml",
+        "config/people.yaml",
         "review/questions.yaml",
         "review/images/descriptions.yaml",
         "state/labels.json",

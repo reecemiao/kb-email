@@ -71,7 +71,7 @@ def cmd_import_eml(args):
 
 def cmd_sync(args):
     """Delta run of every deterministic step; prints what Copilot should do next."""
-    from kbmail import assist, kb, people, rules, wiki
+    from kbmail import assist, kb, people, wiki
     from kbmail.labels import prepare_batches
     from kbmail.status import print_status
 
@@ -118,7 +118,6 @@ def cmd_sync(args):
                 outlook.export_calendar(ws)
 
         attempt("export", export)
-    rules.apply_rules(ws)
     prepare_batches(ws)
     kb.prepare_select(ws)
     kb.convert(ws)
@@ -179,15 +178,13 @@ def cmd_mail(args):
 
 
 def cmd_label(args):
-    from kbmail import labels, rules
+    from kbmail import labels
 
     ws = _ws(args)
     if args.action == "prepare":
         labels.prepare_batches(ws, args.batch_size, ws.opt(args.limit, "labeling.limit"))
     elif args.action == "import":
         labels.import_results(ws)
-    elif args.action == "apply-rules":
-        rules.apply_rules(ws)
     elif args.action == "counts":
         print(labels.label_counts(ws))
 
@@ -224,22 +221,16 @@ def cmd_review(args):
         )
 
 
-def cmd_rules(args):
-    from kbmail import rules
+def cmd_calibrate(args):
+    from kbmail import calibrate
 
     ws = _ws(args)
     if args.action == "prepare":
-        rules.prepare_context(ws)
-    elif args.action == "evaluate":
-        rules.print_eval(ws)
-    elif args.action == "commit":
-        if not rules.commit(ws, note=args.note or ""):
-            return 1
-        rules.apply_rules(ws)
-    elif args.action == "apply":
-        rules.apply_rules(ws)
-    elif args.action == "status":
-        print(rules.due(ws)[1])
+        return 0 if calibrate.prepare(ws) else 1
+    if args.action == "import":
+        return 1 if calibrate.import_result(ws, note=args.note or "", requeue=args.requeue)["errors"] else 0
+    calibrate.print_report(ws)
+    return 0
 
 
 def cmd_kb(args):
@@ -592,7 +583,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--force", action="store_true")
     s.set_defaults(func=cmd_import_eml)
 
-    s = sub.add_parser("sync", help="delta run: export, apply rules, prepare all Copilot queues, status")
+    s = sub.add_parser("sync", help="delta run: export, prepare all Copilot queues, status")
     s.add_argument("--export", action=toggle, help="export from Outlook first (default: sync.export)")
     s.add_argument("--skip-export", dest="export", action="store_false", help="same as --no-export")
     s.add_argument(
@@ -629,7 +620,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_areas)
 
     s = sub.add_parser("label", help="labeling batches for Copilot")
-    s.add_argument("action", choices=["prepare", "import", "apply-rules", "counts"])
+    s.add_argument("action", choices=["prepare", "import", "counts"])
     s.add_argument("--batch-size", type=int, help="messages per batch (default: labeling.batch_size)")
     s.add_argument("--limit", type=int, help="max messages to queue (default: labeling.limit)")
     s.set_defaults(func=cmd_label)
@@ -639,7 +630,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--source",
         choices=["proposed", "auto", "all"],
-        help="proposed = Copilot suggestions, auto = rule labels (spot-check) (default: review.source)",
+        help="proposed = Copilot suggestions, auto = thread and meeting-response labels (spot-check) "
+        "(default: review.source)",
     )
     s.add_argument("--area")
     s.add_argument("--order", choices=["confidence", "date"], help="(default: review.order)")
@@ -650,10 +642,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     s.set_defaults(func=cmd_review)
 
-    s = sub.add_parser("rules", help="rule refresh cycle")
-    s.add_argument("action", choices=["prepare", "evaluate", "commit", "apply", "status"])
-    s.add_argument("--note")
-    s.set_defaults(func=cmd_rules)
+    s = sub.add_parser(
+        "calibrate", help="tune the areas' descriptions and keywords when you keep correcting Copilot's labels"
+    )
+    s.add_argument("action", choices=["status", "prepare", "import"], nargs="?", default="status")
+    s.add_argument("--note", help="(import) a line for config/areas_journal.md")
+    s.add_argument(
+        "--requeue", action="store_true", help="(import) label unreviewed Copilot proposals again with the new areas"
+    )
+    s.set_defaults(func=cmd_calibrate)
 
     s = sub.add_parser("kb", help="knowledge-base selection and conversion")
     s.add_argument("action", choices=["prepare", "import", "convert", "queue", "assemble", "status"])
@@ -803,8 +800,7 @@ _NO_LOCK_ACTIONS = {
     ("areas", "list"),
     ("areas", "pick"),  # may wait for the user's answer; takes the lock only to write kbmail.yaml
     ("label", "counts"),
-    ("rules", "evaluate"),
-    ("rules", "status"),
+    ("calibrate", "status"),
     ("kb", "status"),
     ("images", "status"),
     ("questions", "list"),

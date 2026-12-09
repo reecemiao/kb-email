@@ -22,9 +22,9 @@ chats. Python (`kbmail` CLI) does all deterministic work; you do the reading, ju
 | `review/` | read; write `review/images/*.mmd` and descriptions when a skill says so | the user's to-do area |
 | `raw/` | read only: `kbmail kb assemble` builds the mail and chat threads | knowledge sources; never edit during wiki ingest |
 | `wiki/` | write, following `wiki/SCHEMA.md` | the knowledge base |
-| `config/rules.yaml`, `config/rules_journal.md` | write via `/kb-rules` | labeling rules + conclusions |
+| `config/areas_journal.md` | read | area calibrations so far; `kbmail calibrate import` appends to it |
 | `drafts/` | write | email drafts; kbmail never sends mail |
-| `kbmail.yaml` | only when the user asks | settings (`kbmail config show` explains them) |
+| `kbmail.yaml` | only when the user asks | settings (`kbmail config show` explains them); `areas` change through `kbmail areas pick` and `kbmail calibrate import` |
 
 ## Working rules
 

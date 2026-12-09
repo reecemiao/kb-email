@@ -6,6 +6,8 @@ work/areas/DISCOVER.md             digest of the busiest threads + the result fo
 work/areas/proposals.result.jsonl  Copilot's proposals, one JSON object per line (`/kb-areas`)
 state/area_discovery.json          the digest's threads and the imported, numbered proposals
 kbmail.yaml `areas:`               the picked areas (`kbmail areas pick`); only that block is rewritten
+
+Calibrating the descriptions and keywords of areas already picked is kbmail.calibrate.
 """
 
 from __future__ import annotations
@@ -281,6 +283,17 @@ def replace_areas_block(text: str, areas: list[dict]) -> str:
     return new
 
 
+def write_areas(ws: Workspace, areas: list[dict], command: str) -> None:
+    """Rewrite only the `areas:` block of kbmail.yaml, atomically, under the workspace lock."""
+    with workspace_lock(ws, command):
+        p = ws.path(CONFIG_NAME)
+        text = replace_areas_block(p.read_text(encoding="utf-8") if p.exists() else "", areas)
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp.write_text(text, encoding="utf-8", newline="\n")
+        os.replace(tmp, p)
+        ws._config = None
+
+
 def pick(
     ws: Workspace,
     selections: list[str] | None = None,
@@ -336,19 +349,14 @@ def pick(
     names = {a["name"].lower() for a in kept}
     new = [*kept, *({k: p[k] for k in ("name", "description", "keywords")} for p in chosen if p["name"] not in names)]
     with workspace_lock(ws, "areas pick"):
-        p = ws.path(CONFIG_NAME)
-        text = replace_areas_block(p.read_text(encoding="utf-8") if p.exists() else "", new)
-        tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(text, encoding="utf-8", newline="\n")
-        os.replace(tmp, p)
-        ws._config = None
+        write_areas(ws, new, "areas pick")
         ws.record_run("areas_pick", picked=len(chosen), areas=len(new))
     out(f"kbmail.yaml areas: {', '.join(a['name'] for a in new)}.")
     used = {a for v in load_labels(ws).values() for a in v.get("labels") or []}
     if dropped := used - {a["name"] for a in new} - {OTHERS}:
         out(
             f"Labels still use {', '.join(sorted(dropped))}, which is no longer an area: relabel that mail "
-            "(`kbmail review --source all`) and check config/rules.yaml."
+            "(`kbmail review --source all`)."
         )
     out("Next: `kbmail label prepare`, then /kb-label in Copilot Chat.")
     return [a["name"] for a in new]

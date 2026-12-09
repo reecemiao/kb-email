@@ -222,7 +222,7 @@ def test_disagreeing_thread_or_setting_off_sends_replies_back_to_copilot(ws, tmp
     assert ids[2] not in load_labels(ws2)
 
 
-def test_rule_labels_teams_and_subject_only_threads_are_left_alone(ws, mailbox):
+def test_old_rule_labels_are_relabeled_and_teams_and_subject_only_threads_left_alone(ws, mailbox):
     import_eml(ws, [str(mailbox)], log=quiet)
     msgs = _by_subject(ws)
     root, reply = msgs["Payment API cut-over plan"], msgs["RE: Payment API cut-over plan"]
@@ -237,7 +237,8 @@ def test_rule_labels_teams_and_subject_only_threads_are_left_alone(ws, mailbox):
     idx.save()
     prepare_batches(ws, log=quiet)
     labels = load_labels(ws)
-    assert labels[reply["id"]]["source"] == "rule"
+    # A label from the keyword rules of earlier versions is dropped; here the thread then labels the reply.
+    assert labels[reply["id"]]["source"] == "thread" and labels[reply["id"]]["labels"] == ["payments"]
     assert msgs["Weekly newsletter"]["id"] not in labels and msgs["Billing system migration"]["id"] not in labels
 
 

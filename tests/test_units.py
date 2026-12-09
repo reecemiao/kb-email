@@ -1,6 +1,5 @@
 import pytest
 
-from kbmail import rules
 from kbmail.records import message_index
 from kbmail.redact import redact
 from kbmail.teams import write_chat_day
@@ -78,33 +77,6 @@ def test_redact_keeps(text):
 
 def test_redact_keeps_spacing_around_cards():
     assert redact("card 4111 1111 1111 1111 exp 12/29")[0] == "card [REDACTED-CARD] exp 12/29"
-
-
-def test_rule_matching_fields():
-    rec = {
-        "from": {"name": "Ken", "email": "ken@mail.vendor.com"},
-        "to": [],
-        "cc": [],
-        "subject": "PRJ-123 status",
-        "folder": "Inbox",
-        "direction": "received",
-    }
-    data = {
-        "threshold": 2,
-        "rules": [
-            {"id": "a", "area": "x", "weight": 1, "when": {"from_domain": ["vendor.com"]}},
-            {"id": "b", "area": "x", "weight": 1, "when": {"subject": [r"re:\bPRJ-\d+"]}},
-            {
-                "id": "c",
-                "area": "x",
-                "weight": 5,
-                "when": {"subject": ["status"]},
-                "unless": {"from_domain": ["vendor.com"]},
-            },
-        ],
-    }
-    areas, scores, hits = rules.classify(data, rules.features(rec))
-    assert areas == ["x"] and scores["x"] == 2 and hits["x"] == ["a", "b"]
 
 
 def test_teams_chat_day_merge(tmp_path):

@@ -2,12 +2,13 @@
 
 state/labels.json:
   { "<message id>": {"labels": ["area1"], "status": "proposed|auto|confirmed",
-                      "source": "copilot|rule|user", "confidence": 0.8, "reason": "...",
+                      "source": "copilot|thread|noise|user", "confidence": 0.8, "reason": "...",
                       "updated": "...", "history": [...] } }
 
-status: proposed = Copilot suggestion awaiting review; auto = assigned by rules (source "rule") or
-taken over from the confirmed labels of the same mail thread (source "thread");
-confirmed = reviewed by the user (the ground truth for rule refreshes).
+status: proposed = Copilot suggestion awaiting review; auto = taken over from the confirmed labels of
+the same mail thread (source "thread") or a meeting response without a comment (source "noise");
+confirmed = reviewed by the user (the ground truth that area calibration measures Copilot against).
+Every message that is neither gets its label from Copilot: there are no keyword rules.
 """
 
 from __future__ import annotations
@@ -33,6 +34,8 @@ BATCHES = "state/label_batches.json"
 WORKDIR = "work/labeling"
 NOISE = "noise"  # label source for mail with no content of its own (kbmail.noise)
 THREAD = "thread"  # label source for replies labeled like the rest of their thread
+COPILOT = "copilot"
+RETIRED_SOURCES = {"rule"}  # auto labels from the keyword rules kbmail no longer has: Copilot labels that mail
 
 
 def load_labels(ws: Workspace) -> dict:
@@ -47,7 +50,7 @@ def save_labels_merged(ws: Workspace, labels: dict, changed: set[str]) -> dict:
     """Write the `changed` entries of `labels` into the current labels.json and return the result.
 
     For long-running callers (the interactive review) that don't hold the workspace lock: anything
-    another command wrote in the meantime (rule labels, Copilot proposals) is kept, and the user's
+    another command wrote in the meantime (thread labels, Copilot proposals) is kept, and the user's
     answers are not overwritten by that command's older copy.
     """
     with workspace_lock(ws, "review"):
@@ -65,7 +68,8 @@ def set_label(
     prev = labels.get(mid)
     hist = (prev or {}).get("history", [])
     if prev:
-        hist = [*hist, {k: prev.get(k) for k in ("labels", "status", "source", "updated")}][-10:]
+        keys = ("labels", "status", "source", "confidence", "reason", "updated")
+        hist = [*hist, {k: prev.get(k) for k in keys}][-10:]
     labels[mid] = {
         "labels": areas,
         "status": status,
@@ -121,7 +125,7 @@ def apply_thread_labels(ws: Workspace, log=print) -> dict:
         for m in mail:
             cur = labels.get(m["id"])
             if cur and not (cur.get("status") == "auto" and cur.get("source") == THREAD):
-                continue  # rules, Copilot proposals and the user's decisions win
+                continue  # Copilot proposals and the user's decisions win
             if areas is None:
                 if cur:
                     del labels[m["id"]]
@@ -149,6 +153,17 @@ def apply_thread_labels(ws: Workspace, log=print) -> dict:
     return stats
 
 
+def release_retired(ws: Workspace, labels: dict, log=print) -> int:
+    """Send mail that the removed keyword rules labeled (unreviewed) back to Copilot."""
+    gone = [m for m, v in labels.items() if v.get("status") == "auto" and v.get("source") in RETIRED_SOURCES]
+    for mid in gone:
+        del labels[mid]
+    if gone:
+        save_labels(ws, labels)
+        log(f"{len(gone)} message(s) labeled by the old keyword rules go to Copilot for labeling.")
+    return len(gone)
+
+
 def _area_block(ws: Workspace) -> list[str]:
     lines = []
     for i, a in enumerate(ws.areas, 1):
@@ -160,7 +175,6 @@ def _area_block(ws: Workspace) -> list[str]:
 
 def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | None = None, log=print) -> list[str]:
     from kbmail.areas import configured_areas
-    from kbmail.rules import classify, features, load_rules
 
     if not configured_areas(ws):
         log(
@@ -171,6 +185,7 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
     batch_size = batch_size or ws.cfg("labeling.batch_size", 40)
     preview = ws.cfg("labeling.preview_chars", 700)
     labels = load_labels(ws)
+    release_retired(ws, labels, log)
     state = ws.load_json(BATCHES, {"next": 1, "open": {}})
     in_open = {mid for b in state["open"].values() for mid in b["ids"]}
     pending = [r for r in message_index(ws).all() if r["id"] not in labels and r["id"] not in in_open]
@@ -186,7 +201,6 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
     if not pending:
         log("Nothing to label: every message is labeled or already in an open batch.")
         return []
-    rules = load_rules(ws)
     hist = History.of(ws)
     written = []
     for chunk in batched(pending, batch_size):
@@ -219,11 +233,6 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
                 _, body = read_message(ws, rec)
             except FileNotFoundError:
                 body = ""
-            hint = ""
-            if rules["rules"]:
-                _, scores, _ = classify(rules, features(rec, hist.context(rec, body)))
-                if scores:
-                    hint = "rule scores (below threshold): " + ", ".join(f"{a}={s:g}" for a, s in scores.items())
             atts = ", ".join(a["name"] for a in rec.get("attachments") or [] if not a.get("inline"))
             lines += [
                 f"### {rec['id']}",
@@ -236,8 +245,6 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
             ]
             if atts:
                 lines.append(f"- attachments: {atts}")
-            if hint:
-                lines.append(f"- {hint}")
             text, _ = redact(compact(render_clean(ws, hist, rec, body, labels=labels), preview))
             lines += ["", "> " + text.replace("\n", "\n> "), ""]
         p = ws.path(WORKDIR, f"{name}.md")
@@ -291,7 +298,7 @@ def import_results(ws: Workspace, log=print) -> dict:
             cur = labels.get(mid)
             if cur and cur.get("status") == "confirmed":
                 continue  # never overwrite the user's decision
-            set_label(labels, mid, areas, "proposed", "copilot", obj.get("confidence"), obj.get("reason", ""))
+            set_label(labels, mid, areas, "proposed", COPILOT, obj.get("confidence"), obj.get("reason", ""))
             got.add(mid)
             summary["imported"] += 1
         missing = wanted - got - {m for m in wanted if labels.get(m, {}).get("status") == "confirmed"}

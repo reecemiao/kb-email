@@ -64,14 +64,13 @@ DEFAULT_CONFIG: dict = {
         "batch_size": 40,
         "limit": None,
         "preview_chars": 1000,
-        "rule_threshold": 2.0,
         "inherit_thread": True,
         "discover_threads": 150,
         "discover_preview_chars": 200,
     },
     "cleanup": {"boilerplate": True, "extra_patterns": []},
     "review": {"source": "proposed", "order": "confidence", "accept_above": None},
-    "rules": {"refresh_every_days": 14, "refresh_after_new_confirmed": 50},
+    "calibration": {"after_corrections": 10, "min_correction_rate": 0.1},
     "kb": {"include_auto_labels": True, "message_chars": 6000, "select_batch_threads": 8},
     "copilot": {"vision": False},
     "images": {"min_bytes": 6000},
@@ -156,7 +155,6 @@ CONFIG_HELP: dict[str, str] = {
     "labeling.batch_size": "messages per Copilot labeling batch (label prepare --batch-size)",
     "labeling.limit": "max messages to queue per `label prepare` (empty = all) (--limit)",
     "labeling.preview_chars": "preview per message in labeling batches (own text, then quoted mail not exported)",
-    "labeling.rule_threshold": "default rule threshold if rules.yaml sets none",
     "labeling.inherit_thread": "a reply in a mail thread whose confirmed labels all agree gets them without Copilot",
     "labeling.discover_threads": "threads in the digest Copilot proposes areas from (areas discover --threads)",
     "labeling.discover_preview_chars": "preview per thread in that digest",
@@ -166,9 +164,9 @@ CONFIG_HELP: dict[str, str] = {
     "review.source": "proposed | auto | all (review --source)",
     "review.order": "confidence | date (review --order)",
     "review.accept_above": "bulk-confirm proposals with confidence >= X first (review --accept-above)",
-    "rules.refresh_every_days": "rules refresh is due after this many days...",
-    "rules.refresh_after_new_confirmed": "...or after this many newly confirmed labels",
-    "kb.include_auto_labels": "rule-labeled (unreviewed) mail can feed the KB",
+    "calibration.after_corrections": "area calibration is due after this many corrected Copilot labels...",
+    "calibration.min_correction_rate": "...if they are at least this share of the reviewed Copilot labels",
+    "kb.include_auto_labels": "mail labeled like its thread (not reviewed itself) can feed the KB",
     "kb.message_chars": "max characters per message in KB selection batches",
     "kb.select_batch_threads": "threads per KB selection batch (kb prepare --batch-threads)",
     "copilot.vision": "true if Copilot may look at images",
@@ -526,9 +524,8 @@ _BLOCK_END = "# <<< kbmail managed <<<"
 # Files the user is expected to edit: never overwritten by `init --upgrade`.
 _USER_OWNED = {
     CONFIG_NAME,
-    "config/rules.yaml",
     "config/people.yaml",
-    "config/rules_journal.md",
+    "config/areas_journal.md",
     "wiki/index.md",
     "wiki/log.md",
     "wiki/overview.md",
@@ -548,6 +545,10 @@ _OBSOLETE = {
     ".github/skills/kb-format/raw-template.md": "---\ntitle: <specific title>",
     ".github/skills/kb-format/summary-template.md": "---\ntitle: <specific, searchable title",
     ".github/skills/kb-format/SKILL.md": '---\nname: "kb-format"',
+    # Keyword rules are gone: Copilot labels everything, /kb-calibrate tunes the areas instead.
+    # config/rules.yaml and config/rules_journal.md are yours and stay; kbmail no longer reads them.
+    ".github/skills/kb-rules/SKILL.md": '---\nname: "kb-rules"',
+    ".github/skills/kb-rules/rules-format.md": "# config/rules.yaml format",
     **{
         f".github/prompts/{n}.prompt.md": "---"
         for n in (
@@ -585,7 +586,7 @@ def _remove_obsolete(target: Path) -> list[str]:
         if text.startswith(_ENV_TEMPLATE_MARKER) and not _ENV_LINE.search(text):
             env.unlink()
             removed.append(ENV_FILE)
-    for rel in (".github/prompts", ".github/skills/kb-format"):
+    for rel in (".github/prompts", ".github/skills/kb-format", ".github/skills/kb-rules"):
         d = target / rel
         if d.is_dir() and not any(d.iterdir()):
             d.rmdir()

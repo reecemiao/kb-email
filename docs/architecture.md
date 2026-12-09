@@ -4,7 +4,7 @@
 
 1. **Split by capability.** Python does what must be exact and repeatable: COM export, IDs, dedup,
    watermarks, diffs, validation, scoring, redaction. Copilot does what needs language understanding:
-   labeling, rule authoring, selection, wiki compilation, drafting.
+   labeling, area calibration, selection, wiki compilation, drafting.
 2. **File contracts between them.** Every Copilot step reads a generated Markdown work file and writes
    a result in a fixed format (JSON Lines, YAML, or Markdown with required front matter). kbmail
    validates and imports it. Bad lines are reported and the items go back to the queue. Nothing
@@ -30,8 +30,7 @@ variables triggers a warning. `KBMAIL_WORKSPACE` selects the workspace like `--w
 ```
 kbmail.yaml                 configuration (areas, me, export defaults, vision, privacy, teams)
 config/
-  rules.yaml                labeling rules (Copilot-written, kbmail-validated)
-  rules_journal.md          conclusions of every rules refresh (read at the next refresh)
+  areas_journal.md          what each area calibration changed and why (read at the next one)
   people.yaml               relationship overrides / aliases / ignore list
 data/                       kbmail-owned exports (read-only for Copilot)
   messages/outlook/YYYY-MM/<YYYYMMDD-HHMM>_<id>.md     one message, YAML front matter + body
@@ -45,7 +44,7 @@ state/                      kbmail-owned state (JSON)
   export_state.json         per-folder watermarks (delta export)
   labels.json               id -> labels, status (proposed|auto|confirmed), source, confidence, history
   label_batches.json        open labeling batches
-  rules_history/            snapshot of every committed rules.yaml
+  areas_history/            kbmail.yaml areas before each calibration
   kb_selection.json         thread -> select/skip, title, topics, assessed message ids
   kb_convert.json           thread -> signature, raw target, images, hash of the rendered thread
   images.json               image registry (dedup by hash, status, description)
@@ -60,7 +59,7 @@ state/                      kbmail-owned state (JSON)
   .kbmail.lock(.json)       workspace lock and who holds it (see Concurrency and failures)
 work/                       generated queues for Copilot
   labeling/batch_NNN.md (+ .result.jsonl)
-  rules/RULES_CONTEXT.md
+  areas/DISCOVER.md, CALIBRATE.md (+ .result.jsonl)
   kb_select/batch_NNN.md (+ .result.jsonl)
   convert/<thread>/thread.src.md, thread.md
   wiki/QUEUE.md, LINT.md
@@ -134,14 +133,13 @@ README.md                   workspace guide, incl. version control (what is trac
   with `outlook.strip_join_info: false`. Mail exported before is cleaned when it is rendered for
   Copilot, `review` and `raw/`.
 
-## Labeling and rules
+## Labeling and area calibration
 
-Labels have a status: `proposed` (Copilot), `auto` (rules, or the thread), `confirmed` (you).
-Confirmed labels are never overwritten. Rules (`config/rules.yaml`) are weighted conditions on sender, domains,
-participants, subject/body (substring or `re:` regex), folder, direction, categories and attachment
-names. An area is assigned when the summed weight reaches the threshold, and several areas can match.
-When rules change, `auto` labels are re-evaluated, and mail that no rule covers any more goes back to
-the Copilot queue.
+Labels have a status: `proposed` (Copilot), `auto` (the thread, or a meeting response without a
+comment), `confirmed` (you). Confirmed labels are never overwritten. There are no keyword rules:
+every message that is not `auto` goes to Copilot, which labels it from the area list in the batch
+file (each area's name, description and keywords from `kbmail.yaml`). Workspaces from before this
+change still hold `auto` labels with source `rule`; `kbmail label prepare` sends that mail to Copilot.
 
 Thread labels (`labeling.inherit_thread`, on by default): before `kbmail label prepare` writes batches,
 unlabeled mail in a thread whose confirmed labels all agree gets those labels (`auto`, source
@@ -149,8 +147,23 @@ unlabeled mail in a thread whose confirmed labels all agree gets those labels (`
 `.eml`): grouping by subject alone can join unrelated mail, and a Teams chat covers many topics over
 its days. Rule labels and Copilot proposals are left alone. Thread labels are recomputed on every
 run: they follow when you change the confirmed labels, and go back to the Copilot queue when the
-thread's confirmed labels stop agreeing. Rule evaluation only uses confirmed labels, so thread labels
-never count as ground truth.
+thread's confirmed labels stop agreeing.
+
+Area calibration (`kbmail/calibrate.py`) measures the area list by your review. When you confirm a
+label, the label's `history` keeps Copilot's proposal (labels, confidence, reason). A confirmed label
+that differs from it is a correction. Only proposals made after the last calibration count, so each
+calibration is judged by its own results. It is due when `calibration.after_corrections` corrections
+make up at least `calibration.min_correction_rate` of those reviewed proposals. `kbmail calibrate
+prepare` writes `work/areas/CALIBRATE.md`: agreement per area (agreed / proposed wrongly / missed,
+precision, recall), each correction with Copilot's reason and the area keywords found in the text it
+saw, a per-keyword table (in how many reviewed messages it appears, how many truly belong to the
+area, how often it came with a wrong proposal), candidate keywords mined from all confirmed labels
+(subject words, sender and participant domains, categories with support >= 3 and purity >= 0.8),
+and the tail of `config/areas_journal.md`. `/kb-calibrate` writes one JSON line per changed area. `kbmail
+calibrate import` validates all lines before changing anything, snapshots the old areas to
+`state/areas_history/`, rewrites only the `areas` block of `kbmail.yaml`, appends a journal entry,
+drops unanswered labeling batches that carry the old area list, and (with `--requeue`) sends
+unreviewed Copilot proposals back to the queue. Thread labels never count, being copies of your own decisions.
 
 ## Boilerplate cleanup
 
@@ -169,10 +182,6 @@ Each part between quoted-history markers is cleaned on its own. It errs on the s
 text: a closing on the first line ("Thanks! Here is ...") is content, and the block after a closing
 is kept when it has a P.S., a line over 100 characters, or more than 10 lines. Turn it off with
 `cleanup.boilerplate: false`.
-
-`kbmail rules evaluate` measures the rules against confirmed labels (per-area precision/recall,
-coverage, accuracy, list of mistakes). `kbmail rules prepare` adds mined signals: features with
-support ≥ 3 and purity ≥ 0.8 among confirmed labels.
 
 ## Quoted history (replies and forwards)
 
@@ -262,7 +271,7 @@ place to add one (e.g. a local sentence-transformers index) if the wiki grows pa
   holder). Others wait up to 10 minutes, then exit with 3. Read-only commands (`status`, `show`,
   `mail`, `wiki search`, the session hook, ...) never wait.
 * The interactive `kbmail review` doesn't hold the lock for the whole session. Each answer is
-  written under the lock into a fresh copy of `labels.json`, so rule labels and Copilot proposals
+  written under the lock into a fresh copy of `labels.json`, so thread labels and Copilot proposals
   written meanwhile are kept, and the user's confirmations are never overwritten.
 * `kbmail sync` records failed Outlook / Teams / directory steps in `state/runs.json` (`sync.problems`)
   and exits with 1. `kbmail status` lists them first, plus a warning when the last mail export is

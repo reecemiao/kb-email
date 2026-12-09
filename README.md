@@ -5,10 +5,10 @@ continuously updated knowledge base** that GitHub Copilot in VS Code can use to 
 suggest which emails need attention, and draft replies in your own style.
 
 * **Python (`kbmail` CLI)** does everything deterministic: export via pywin32, de-duplication and
-  delta tracking, rule-based labeling, markitdown conversion, redaction, queues, wiki bookkeeping
+  delta tracking, labeling queues and area calibration, markitdown conversion, redaction, queues, wiki bookkeeping
   (diffs, lint, confidence decay, search, graph), relationship statistics.
 * **Copilot** (latest VS Code) does the parts that need judgement, through
-  [agent skills](https://agentskills.io) that also work as `/` commands (`/kb-label`, `/kb-rules`,
+  [agent skills](https://agentskills.io) that also work as `/` commands (`/kb-label`, `/kb-calibrate`,
   `/kb-select`, `/kb-wiki-ingest`, `/kb-draft`, ...). Each one reads a file kbmail
   prepared and writes a result file in a fixed format, which kbmail validates and imports. A **KB
   Librarian** custom agent ties them together, and a session-start hook gives it the current state.
@@ -20,11 +20,10 @@ Nothing needs an API key: the only LLM is the Copilot you already have in VS Cod
 flowchart LR
   OL["Outlook (pywin32)"] -->|kbmail export| D["data/messages + state/index.jsonl"]
   TM["Teams (copied chats)"] -->|kbmail teams paste| D
-  D -->|rules.yaml| L{labels}
-  D -->|/kb-label| L
+  D -->|/kb-label| L{labels}
   L -->|kbmail review| C[confirmed labels]
-  C -->|/kb-rules| R["config/rules.yaml + rules_journal.md"]
-  R -.next run.-> L
+  C -->|"corrections, /kb-calibrate"| A["kbmail.yaml areas + config/areas_journal.md"]
+  A -.next run.-> L
   C -->|/kb-select| S[selected threads]
   S -->|"kbmail kb convert (markitdown, images, redaction)"| W["work/convert"]
   W -->|kbmail kb assemble| RAW["raw/"]
@@ -206,7 +205,7 @@ variables, kbmail warns and you can move those settings into `kbmail.yaml`.
 | 2 | Areas, if you didn't list them in `kbmail.yaml`: Copilot proposes topics from a digest of your busiest threads, you pick the ones to keep | Copilot + you | `kbmail areas discover` → `/kb-areas` → `kbmail areas pick 1 3 5` (writes them into `kbmail.yaml`) |
 | 3 | Rough labeling into your areas + `others` | Copilot | `kbmail label prepare` → `/kb-label` → `kbmail label import` |
 | 4 | Confirm or correct every label | you | `kbmail review` (Enter = accept, `1,2` = set areas, `v` view, `b` back, `q` quit) or `kbmail review export-csv` / `import-csv` for Excel |
-| 5 | Turn confirmed labels into deterministic rules | Copilot | `kbmail rules prepare` → `/kb-rules` (edits `config/rules.yaml`, iterates with `kbmail rules evaluate`, then `kbmail rules commit`) |
+| 5 | When you corrected many labels: sharpen the areas' descriptions and keywords so Copilot gets them right next time | Copilot + you | `kbmail calibrate prepare` → `/kb-calibrate` → `kbmail calibrate import` (rewrites `areas` in `kbmail.yaml`) |
 | 6 | Pick threads with durable knowledge | Copilot | `kbmail kb prepare` → `/kb-select` → `kbmail kb import` |
 | 7 | Convert selected mail + attachments (markitdown) and build the `raw/` files (no Copilot step: the wiki episode page in step 10 is the summary) | kbmail | `kbmail kb convert` (also runs `kbmail kb assemble`) |
 | 8 | Images: vision **off** → you describe them in `review/images/descriptions.yaml` (preview `REVIEW.md`), vision **on** → `/kb-images`. SVGs: kbmail converts draw.io exports and simple box-and-arrow diagrams to Mermaid itself and skips icons; for the rest `/kb-svg` works from a text digest (no vision needed) | you / Copilot | `kbmail images import` (or `kbmail images describe`); `kbmail svg2mermaid <file>` for any SVG |
@@ -224,14 +223,14 @@ Pick the model in the Chat view's model picker before you type the skill (for an
 form). Only the Copilot steps need one. Suggestions for the models in a typical Copilot model list
 (December 2026), based on GitHub's [model comparison](https://docs.github.com/en/copilot/reference/ai-models/model-comparison):
 cheap and fast where the output is a fixed format checked by kbmail, stronger reasoning where the
-result lasts (rules, wiki, people, style).
+result lasts (area calibration, wiki, people, style).
 
 | step | skill | suggested | alternative | why |
 |---|---|---|---|---|
 | — | `/kb-start`, `/kb-sync` (KB Librarian main chat) | GPT-6.1 Terra | Copilot Fusion | runs commands and hands batches to skills; GitHub's all-round model for agentic and terminal work |
 | 2 | `/kb-areas` | GPT-6.1 Sol | GPT-6.1 Terra | once; the areas shape every later label |
 | 3 | `/kb-label` | GPT-6 Luna | Gemini 3.8 Flash ⚠, GPT-6.1 Terra | many small batches in a fixed format that `kbmail label import` checks. Switch to Terra if the import keeps reporting missing ids or bad lines |
-| 5 | `/kb-rules` | GPT-6.1 Sol | Gemini 4 Argon ⚠ | reasons over precision/recall and iterates with `kbmail rules evaluate` |
+| 5 | `/kb-calibrate` | GPT-6.1 Sol | Gemini 4 Argon ⚠ | reasons over your corrections and per-area precision/recall; the areas shape every later label |
 | 6 | `/kb-select` | GPT-6.1 Terra | GPT-6 Luna (large backlog) | judges which threads hold lasting knowledge and writes the questions |
 | 8 | `/kb-images` (vision on) | Copilot Fusion High | — | the only model with **Vision** in that list |
 | 8 | `/kb-svg` | GPT-6.1 Terra | GPT-6.1 Sol | works from a text digest, no vision needed |
@@ -249,7 +248,7 @@ Rough cost per token, from GitHub's pricing: Luna is the cheapest by far, then T
 Sol/Argon at about 2× Terra, and Astra at about 10× Terra.
 
 * **Copilot Fusion** chooses a model for each request. It's fine if you'd rather not choose, but
-  `/kb-rules` and `/kb-wiki-ingest` then don't always run on the same model, so their results vary
+  `/kb-calibrate` and `/kb-wiki-ingest` then don't always run on the same model, so their results vary
   more from run to run. Use **Copilot Fusion High** for those if you go that way.
 * **GPT-5.3-Codex** and **MAI-Code-1.1-Flash** are built for writing code, which no step here
   does, and MAI-Code-1.1-Flash has the smallest context (256K).
@@ -266,10 +265,10 @@ Sol/Argon at about 2× Terra, and Astra at about 10× Terra.
   `state/export_state.json`. The next export starts at the watermark minus `overlap_hours` and
   de-duplicates by Internet Message-ID against `state/index.jsonl`. Calendar re-scans from the last
   run (meetings get edited), and future events are always re-scanned.
-* Rules label new mail first (`status: auto`). A reply in a mail thread whose confirmed labels all
-  agree gets those labels too (`labeling.inherit_thread`), and follows if you change them later.
-  Only what is left goes to `/kb-label`, and only new proposals appear in `kbmail review`.
-  Spot-check rule and thread labels with `kbmail review --source auto`.
+* Copilot labels all new mail (`/kb-label`); there are no keyword rules. The one shortcut: a reply in
+  a mail thread whose confirmed labels all agree gets those labels (`labeling.inherit_thread`), and
+  follows if you change them later. Only new proposals appear in `kbmail review`. Spot-check thread
+  labels with `kbmail review --source auto`.
 * Signatures, legal disclaimers, "external sender" banners and Teams/Zoom join blocks are removed
   before mail text reaches Copilot or `raw/` (`cleanup.boilerplate`; add your own with
   `cleanup.extra_patterns`).
@@ -277,11 +276,17 @@ Sol/Argon at about 2× Terra, and Astra at about 10× Terra.
   export (`outlook.strip_join_info`). Meeting responses and cancellations without a comment
   ("Accepted: ...", "Canceled: ..." with an empty body) are not exported at all
   (`outlook.skip_meeting_responses`).
-* **(b) rule refresh:** `state/runs.json` records each `rules commit` (time, confirmed-label count,
-  coverage, accuracy). A refresh is due after `rules.refresh_every_days` or
-  `rules.refresh_after_new_confirmed` new confirmations. `kbmail rules prepare` hands Copilot the
-  evaluation, mistakes, mined signals, labels confirmed since last time **and the previous conclusions**
-  from `config/rules_journal.md`. Each committed version is snapshotted in `state/rules_history/`.
+* **(b) area calibration:** Copilot labels from the areas' descriptions and keywords, so when you
+  keep correcting its labels, those need better wording. A correction is a confirmed label that
+  differs from Copilot's proposal (kept in the label's history). Calibration is due once
+  `calibration.after_corrections` corrections, at least `calibration.min_correction_rate` of the
+  Copilot labels you reviewed, have piled up since the last one. `kbmail calibrate prepare` hands
+  Copilot the agreement per area, each correction with Copilot's reason, which area keywords were in
+  the misjudged mail, candidate keywords mined from your confirmed labels, **and the previous
+  conclusions** from `config/areas_journal.md`. `/kb-calibrate` proposes new descriptions and keywords,
+  you approve them, and `kbmail calibrate import` rewrites the `areas` in `kbmail.yaml` (previous
+  version in `state/areas_history/`). Unanswered labeling batches written with the old areas are
+  dropped and written again.
 * KB selection works per thread. A thread is re-assessed only when it gets new messages, and
   conversion only re-runs when the selected messages change. kbmail then rebuilds the raw file, and
   `/kb-wiki-ingest` sees the new messages as a diff.
@@ -329,7 +334,7 @@ Set up once:
 4. Press **Run now** once and read the result under **History**.
 
 Both prompts say `unattended`. The KB Librarian then never asks questions. It skips label review,
-image descriptions, questions and rule refreshes, and lists them in its final report. It doesn't
+image descriptions, questions and area calibration, and lists them in its final report. It doesn't
 draft, commit, push or fetch web pages. Local automations only run while VS Code is open and the
 machine is awake. Keep the Task Scheduler job: it exports even when VS Code is closed, and a missed
 automation run is caught up only partly.

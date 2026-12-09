@@ -1,6 +1,6 @@
 ---
 name: "kbmail-cli"
-description: "Reference for the kbmail command-line tool used in this workspace (export, labeling, review, rules, KB selection and conversion, images, questions, wiki bookkeeping, people, triage, drafts, Teams, settings). Use when you need the exact command or options for a kbmail step."
+description: "Reference for the kbmail command-line tool used in this workspace (export, labeling, review, area calibration, KB selection and conversion, images, questions, wiki bookkeeping, people, triage, drafts, Teams, settings). Use when you need the exact command or options for a kbmail step."
 user-invocable: false
 ---
 # kbmail CLI reference
@@ -43,22 +43,21 @@ Commands that change state wait for each other, so never run two kbmail commands
 | `kbmail mail <query> [-n N] [--area A]` | BM25 search over exported mail |
 | `kbmail history [status]` / `kbmail history show <message-id>` | quoted mail inside replies/forwards: which quoted messages are already exported (shown as a pointer) and which are kept as text |
 
-## Labeling and rules
+## Areas and labeling
 
 | command | what it does |
 |---|---|
 | `kbmail areas discover [--threads N]` | write `work/areas/DISCOVER.md`, a thread digest Copilot proposes areas from (`/kb-areas`) |
 | `kbmail areas import` / `kbmail areas list` | validate and number `work/areas/proposals.result.jsonl` / show the proposals |
 | `kbmail areas pick <numbers or names>... [--all] [--replace]` | write the chosen proposals into `kbmail.yaml` `areas` (added to the existing ones unless `--replace`) |
+| `kbmail calibrate [status]` | agreement between Copilot's labels and the user's review since the last calibration; is one due? |
+| `kbmail calibrate prepare` | write `work/areas/CALIBRATE.md`: corrections, keyword evidence, candidate keywords (`/kb-calibrate`) |
+| `kbmail calibrate import [--note "..."] [--requeue]` | apply `work/areas/calibrate.result.jsonl` to `kbmail.yaml` `areas` (snapshot in `state/areas_history/`, entry in `config/areas_journal.md`); `--requeue` relabels unreviewed proposals |
 | `kbmail label prepare [--batch-size N] [--limit N]` | label replies like their confirmed thread, then write `work/labeling/batch_NNN.md` for the rest |
 | `kbmail label import` | validate and import `*.result.jsonl` |
-| `kbmail label apply-rules` / `kbmail label counts` | apply rules to unlabeled mail / label counts by status |
+| `kbmail label counts` | label counts by status |
 | `kbmail review [--source proposed\|auto\|all] [--area A] [--order confidence\|date] [--accept-above X]` | interactive label confirmation (the user runs this) |
 | `kbmail review export-csv` / `import-csv` | review in Excel via `review/labels_review.csv` |
-| `kbmail rules prepare` | write `work/rules/RULES_CONTEXT.md` |
-| `kbmail rules evaluate` | precision/recall of `config/rules.yaml` against confirmed labels |
-| `kbmail rules commit [--note "..."]` | validate, snapshot to `state/rules_history/`, record the run, re-apply |
-| `kbmail rules apply` / `kbmail rules status` | re-apply rules / is a refresh due? |
 
 ## Knowledge base
 

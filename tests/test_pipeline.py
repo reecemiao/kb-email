@@ -2,7 +2,7 @@
 
 import json
 
-from kbmail import assist, images, kb, people, questions, rules, wiki
+from kbmail import assist, calibrate, images, kb, people, questions, wiki
 from kbmail.importers import import_eml
 from kbmail.labels import import_results, interactive_review, load_labels, prepare_batches
 from kbmail.records import message_index
@@ -51,28 +51,10 @@ def test_full_pipeline(ws, mailbox):
     assert all(v["status"] == "confirmed" for v in labels.values())
     assert sum(1 for v in labels.values() if v["labels"] == ["infra", "payments"]) == 1
 
-    # 4. rules: Copilot writes rules.yaml, Python evaluates/commits
-    ws.save_yaml(
-        "config/rules.yaml",
-        {
-            "threshold": 2,
-            "rules": [
-                {"id": "r001", "area": "others", "weight": 2, "when": {"from": ["noreply"]}},
-                {"id": "r002", "area": "payments", "weight": 2, "when": {"subject": ["re:payment|billing"]}},
-                {"id": "r003", "area": "bogus", "weight": 1, "when": {"subject": ["x"]}},
-            ],
-        },
-    )
-    assert rules.commit(ws, log=quiet) is False  # unknown area rejected
-    data = ws.load_yaml("config/rules.yaml")
-    data["rules"].pop()
-    ws.save_yaml("config/rules.yaml", data)
-    assert rules.commit(ws, note="first rules", log=quiet) is True
-    ev = rules.evaluate(ws)
-    assert ev["per_area"]["others"]["precision"] == 1.0
-    ctx = ws.path(rules.prepare_context(ws, log=quiet)).read_text(encoding="utf-8")
-    assert "Strong signals" in ctx and "Rules journal" in ctx
-    assert list(ws.path("state/rules_history").glob("rules_*.yaml"))
+    # 4. area calibration: the one correction is measured against Copilot's proposal, too few to be due
+    ag = calibrate.agreement(ws, calibrate.reviewed(ws))
+    assert ag["reviewed"] == 5 and ag["corrected"] == 1
+    assert not calibrate.due(ws)[0]
 
     # 5. KB selection: Copilot selects the payments thread and asks a question
     kb.prepare_select(ws, log=quiet)
@@ -171,35 +153,6 @@ def test_full_pipeline(ws, mailbox):
     # status reflects the state
     s = collect(ws)
     assert s["unlabeled"] == 0 and s["wiki"]["queue_changed"] == 1
-
-
-def test_new_mail_after_rules_is_labeled_by_rules(ws, mailbox, tmp_path):
-    import_eml(ws, [str(mailbox)], log=quiet)
-    _label_everything(ws)
-    ws.save_yaml(
-        "config/rules.yaml",
-        {
-            "threshold": 2,
-            "rules": [{"id": "r001", "area": "others", "weight": 2, "when": {"from_domain": ["news.example.org"]}}],
-        },
-    )
-    assert rules.commit(ws, log=quiet)
-    from tests.conftest import make_eml
-
-    d = tmp_path / "eml2"
-    d.mkdir()
-    make_eml(
-        d / "n.eml",
-        subject="Another newsletter",
-        frm="News <noreply@mail.news.example.org>",
-        to=["taro@contoso.com"],
-        body="...",
-    )
-    import_eml(ws, [str(d)], log=quiet)
-    rules.apply_rules(ws, log=quiet)
-    lab = load_labels(ws)[_by_subject(ws)["Another newsletter"]["id"]]
-    assert lab["status"] == "auto" and lab["labels"] == ["others"]
-    assert prepare_batches(ws, log=quiet) == []  # nothing left for Copilot
 
 
 def test_wiki_lint_and_search(ws):

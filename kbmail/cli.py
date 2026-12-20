@@ -797,6 +797,11 @@ _NO_LOCK_ACTIONS = {
     ("git", "setup"),
     ("git", "check"),  # also the pre-commit hook: must not wait for a running sync
     ("review", "interactive"),
+    # These also run outside any workspace (--config or ~/.kbmail/directory.yaml), and change no
+    # workspace state: lookup/test only read the directory, init writes one settings file if missing.
+    ("directory", "init"),
+    ("directory", "test"),
+    ("directory", "lookup"),
     ("areas", "list"),
     ("areas", "pick"),  # may wait for the user's answer; takes the lock only to write kbmail.yaml
     ("label", "counts"),

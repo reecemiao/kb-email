@@ -228,33 +228,35 @@ result lasts (area calibration, wiki, people, style).
 | step | skill | suggested | alternative | why |
 |---|---|---|---|---|
 | — | `/kb-start`, `/kb-sync` (KB Librarian main chat) | GPT-6.1 Terra | Copilot Fusion | runs commands and hands batches to skills; GitHub's all-round model for agentic and terminal work |
-| 2 | `/kb-areas` | GPT-6.1 Sol | GPT-6.1 Terra | once; the areas shape every later label |
-| 3 | `/kb-label` | GPT-6 Luna | Gemini 3.8 Flash ⚠, GPT-6.1 Terra | many small batches in a fixed format that `kbmail label import` checks. Switch to Terra if the import keeps reporting missing ids or bad lines |
-| 5 | `/kb-calibrate` | GPT-6.1 Sol | Gemini 4 Argon ⚠ | reasons over your corrections and per-area precision/recall; the areas shape every later label |
+| 2 | `/kb-areas` | GPT-6.2 Sol | GPT-6.1 Terra | once; the areas shape every later label |
+| 3 | `/kb-label` | GPT-6 Luna | Gemini 4 Hydrogen, GPT-6.1 Terra | many small batches in a fixed format that `kbmail label import` checks. Switch to Terra if the import keeps reporting missing ids or bad lines |
+| 5 | `/kb-calibrate` | GPT-6.2 Sol | Gemini 4 Neon | reasons over your corrections and per-area precision/recall; the areas shape every later label |
 | 6 | `/kb-select` | GPT-6.1 Terra | GPT-6 Luna (large backlog) | judges which threads hold lasting knowledge and writes the questions |
-| 8 | `/kb-images` (vision on) | Copilot Fusion High | — | the only model with **Vision** in that list |
-| 8 | `/kb-svg` | GPT-6.1 Terra | GPT-6.1 Sol | works from a text digest, no vision needed |
-| 10 | `/kb-wiki-ingest` | GPT-6.1 Sol | GPT-6 Astra (first full build) | the knowledge that lasts: synthesis, supersession, contradictions. Astra is built for long multi-step runs but costs about 5× Sol |
-| 10 | `/kb-wiki-lint` | Gemini 4 Argon ⚠ | GPT-6.1 Sol | thorough checking of links, stale pages, duplicates |
-| 11 | `/kb-style` | GPT-6.1 Sol | — | once; every draft follows it |
-| 11 | `/kb-draft` | GPT-6.1 Terra | GPT-6.1 Sol (sensitive mail) | writing from the wiki and your style guide |
+| 8 | `/kb-images` (vision on) | Copilot Fusion High | Copilot Fusion Max | the only models with **Vision** in that list |
+| 8 | `/kb-svg` | GPT-6.1 Terra | GPT-6.2 Sol | works from a text digest, no vision needed |
+| 10 | `/kb-wiki-ingest` | GPT-6.2 Sol | GPT-6.3 Astra (first full build) | the knowledge that lasts: synthesis, supersession, contradictions. Astra is built for long multi-step runs but costs 4× Sol |
+| 10 | `/kb-wiki-lint` | Gemini 4 Neon | GPT-6.2 Sol | thorough checking of links, stale pages, duplicates |
+| 11 | `/kb-style` | GPT-6.2 Sol | — | once; every draft follows it |
+| 11 | `/kb-draft` | GPT-6.1 Terra | GPT-6.2 Sol (sensitive mail) | writing from the wiki and your style guide |
 | 11 | `/kb-suggest` | GPT-6.1 Terra | GPT-6 Luna | ranks the list `kbmail triage` already built |
-| — | `/kb-ask` | GPT-6.1 Terra | GPT-6.1 Sol (questions across many pages) | search, read, answer with citations |
-| 12 | `/kb-people` | GPT-6.1 Sol | GPT-6.1 Terra | infers roles and relationships from statistics and mail |
+| — | `/kb-ask` | GPT-6.1 Terra | GPT-6.2 Sol (questions across many pages) | search, read, answer with citations |
+| 12 | `/kb-people` | GPT-6.2 Sol | GPT-6.1 Terra | infers roles and relationships from statistics and mail |
 | — | automation `kbmail-delta` | GPT-6.1 Terra | — | mostly labeling and ingest; see [Automations](#automations-vs-code-agents-window) |
-| — | automation `kbmail-weekly` | GPT-6.1 Sol | Gemini 4 Argon ⚠ | wiki lint |
+| — | automation `kbmail-weekly` | GPT-6.2 Sol | Gemini 4 Neon | wiki lint |
 
-Rough cost per token, from GitHub's pricing: Luna is the cheapest by far, then Terra, then
-Sol/Argon at about 2× Terra, and Astra at about 10× Terra.
+Rough cost per token, from the credits in VS Code's Language Models view: Luna costs a tenth of
+Terra, Gemini 4 Hydrogen 1.5× Terra, Sol 2×, Gemini 4 Neon 3×, Gemini 4 Carbon 4×, GPT-6.3 Astra 8×
+and GPT-6 Astra 10×.
 
 * **Copilot Fusion** chooses a model for each request. It's fine if you'd rather not choose, but
   `/kb-calibrate` and `/kb-wiki-ingest` then don't always run on the same model, so their results vary
-  more from run to run. Use **Copilot Fusion High** for those if you go that way.
-* **GPT-5.3-Codex** and **MAI-Code-1.1-Flash** are built for writing code, which no step here
-  does, and MAI-Code-1.1-Flash has the smallest context (256K).
-* The ⚠ next to the context size in VS Code's Language Models view isn't explained in the VS Code
-  docs (hover over it). Every row above has an alternative without one.
-* All of these have 400K–1.1M context, so the default batch sizes fit comfortably. Lower them
+  more from run to run. Use **Copilot Fusion High** for those if you go that way. Fusion High and Max
+  aren't offered on every Copilot plan; if neither is in your model picker, keep `copilot.vision` off.
+* **GPT-6.2 Sol** costs the same as GPT-6.1 Sol and is newer; 6.1 Sol is still fine if you already use
+  it. Likewise **GPT-6.3 Astra** is newer than GPT-6 Astra and cheaper.
+* **GPT-5.3-Codex**, **MAI Code 2** and **MAI Code 2 Flash** are built for writing code, which no step
+  here does, and GPT-5.3-Codex has the smallest context (400K).
+* All the others have 1M context, so the default batch sizes fit comfortably. Lower them
   (`labeling.batch_size`, `kb.select_batch_threads`) only if a model starts skipping items.
 
 ## Later runs: deltas only

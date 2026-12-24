@@ -32,8 +32,8 @@ def _label_everything(ws):
 
 def test_full_pipeline(ws, mailbox):
     # 1. export (eml import stands in for Outlook) + delta de-duplication
-    assert import_eml(ws, [str(mailbox)], log=quiet) == 5
-    assert import_eml(ws, [str(mailbox)], log=quiet) == 0
+    assert import_eml(ws, [str(mailbox)], log=quiet) == {"imported": 5, "failed": []}
+    assert import_eml(ws, [str(mailbox)], log=quiet)["imported"] == 0
     msgs = _by_subject(ws)
     assert msgs["RE: Payment API cut-over plan"]["thread_id"] == msgs["Payment API cut-over plan"]["thread_id"]
     assert msgs["RE: Payment API cut-over plan"]["direction"] == "sent"

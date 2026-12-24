@@ -10,7 +10,9 @@ Design notes
 * pywin32 returns Outlook local times tagged as UTC; `com_dt` re-reads the
   wall-clock value as local time.
 * The calendar needs Restrict (recurring series expand to unbounded lists),
-  but results are still range-checked in Python.
+  but results are still range-checked in Python. The calendar files mirror
+  Outlook: an event that is no longer in the exported window (moved, cancelled,
+  deleted) is removed.
 * New Outlook (the WebView-based "new Outlook for Windows") has no COM API.
   Use classic Outlook, or the Graph route described in docs/teams.md.
 """
@@ -29,6 +31,7 @@ from kbmail.workspace import Workspace
 OL_DEFAULT_FOLDERS = {"inbox": 6, "sent": 5, "deleted": 3, "outbox": 4, "drafts": 16, "junk": 23, "calendar": 9}
 OL_MAIL = 43
 OL_MEETING_CLASSES = {53, 54, 55, 56, 57}
+OL_MEETING_CANCELED = {5, 7}  # MeetingStatus of a meeting that is cancelled, but still in the calendar
 OL_ATT_OLE = 6
 PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001E"
 PR_SENDER_SMTP = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
@@ -407,14 +410,23 @@ def export_mail(
 # ---------------------------------------------------------------- calendar
 
 
-def _calendar_window(items, start: datetime, end: datetime):
-    """Restrict the (sorted, recurrence-expanded) calendar to [start, end].
+def _clear_day(day: datetime, step: int) -> datetime:
+    """`day`, or the nearest one (backwards or forwards) that can't be taken for a month: with British, German and
+    many other regional settings, Windows reads 01/02/2027 as 1 February."""
+    while day.day <= 12:
+        day += timedelta(days=step)
+    return day
 
-    Jet date strings are parsed with the Windows locale, so the restriction is
-    sanity-checked; if it fails or looks wrong, fall back to walking the sorted
-    items (the caller skips < start and stops at > end, so this stays correct).
+
+def _calendar_window(items, start: datetime, end: datetime):
+    """Restrict the (sorted, recurrence-expanded) calendar to [start, end], or a few days more.
+
+    Jet date strings are parsed with the Windows locale, so only unmistakable dates are used and the restriction
+    is sanity-checked; if it fails or looks wrong, fall back to walking the sorted items. The caller skips < start
+    and stops at > end, so it gets the whole window either way.
     """
     fmt = "%m/%d/%Y %I:%M %p"
+    start, end = _clear_day(start, -1), _clear_day(end, 1)
     try:
         r = items.Restrict(f"[Start] >= '{start.strftime(fmt)}' AND [Start] <= '{end.strftime(fmt)}'")
         first = r.GetFirst()
@@ -451,6 +463,15 @@ def _attendees(item) -> list[dict]:
 JOIN_INFO_REMOVED = "[online meeting join info removed]"
 
 
+def _delete_event_file(ws: Workspace, rec: dict) -> None:
+    folder, p = ws.path("data/calendar").resolve(), ws.path(rec.get("path") or "").resolve()
+    if folder in p.parents:  # whatever the index says: Copilot can edit it
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass  # open in another program; without its index entry nobody reads it
+
+
 def export_calendar(ws: Workspace, days: int | None = None, future_days: int | None = None, log=print) -> dict:
     ns = connect()
     o = ws.config["outlook"]
@@ -471,16 +492,21 @@ def export_calendar(ws: Workspace, days: int | None = None, future_days: int | N
     items.IncludeRecurrences = True
     restricted, item = _calendar_window(items, start, end)
     index = calendar_index(ws)
-    n = 0
+    exported: set[str] = set()
+    outdated: list[dict] = []  # index entries whose file has to go
+    # Whether this run gets to see every event of the window. A calendar without a single item isn't loaded yet.
+    complete = item is not None
     guard = 0
-    while item is not None and guard < 500_000:
+    while item is not None:
         guard += 1
         st = com_dt(_safe(lambda: item.Start))
-        if st is None or st < start:
+        if st is None or guard > 500_000:
+            complete = False
+        if guard > 500_000 or (st is not None and st > end):
+            break
+        if st is None or st < start or _safe(lambda: item.MeetingStatus, 0) in OL_MEETING_CANCELED:
             item = restricted.GetNext()
             continue
-        if st > end:
-            break
         gid = _safe(lambda: item.GlobalAppointmentID, "") or _safe(lambda: item.EntryID, "")
         eid = "c" + short_hash(f"{gid}|{st.isoformat()}", 11)
         body = _safe(lambda: item.Body, "") or ""
@@ -515,13 +541,30 @@ def export_calendar(ws: Workspace, days: int | None = None, future_days: int | N
         meta["path"] = ws.rel(p)
         meta["date"] = meta["start"]
         p.write_text(dump_frontmatter(meta, body), encoding="utf-8", newline="\n")
+        old = index.get(eid)
+        if old and old.get("path") != meta["path"]:  # the subject changed, and with it the file name
+            outdated.append(old)
         index.upsert(meta)
-        n += 1
+        exported.add(eid)
         item = restricted.GetNext()
+    # Moved, cancelled or deleted since an earlier export (the id includes the start, so a moved event has a new one).
+    gone = [
+        e
+        for e in index.all()
+        if complete and e["id"] not in exported and (st := parse_dt(e.get("start"))) and start <= st <= end
+    ]
+    for e in gone:
+        index.remove(e["id"])
     index.save()
-    ws.record_run("export_calendar", events=n, window_start=start.isoformat(), window_end=end.isoformat())
-    log(f"Done {label}: {n} event(s) between {start:%Y-%m-%d} and {end:%Y-%m-%d}")
-    return {"events": n}
+    for e in outdated + gone:
+        _delete_event_file(ws, e)
+    n = len(exported)
+    ws.record_run(
+        "export_calendar", events=n, removed=len(gone), window_start=start.isoformat(), window_end=end.isoformat()
+    )
+    removed = f"; {len(gone)} moved or cancelled one(s) removed" if gone else ""
+    log(f"Done {label}: {n} event(s) between {start:%Y-%m-%d} and {end:%Y-%m-%d}{removed}")
+    return {"events": n, "removed": len(gone)}
 
 
 # ---------------------------------------------------------------- drafts (never sends)

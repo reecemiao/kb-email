@@ -119,3 +119,97 @@ def test_init_writes_no_env_files_and_upgrade_removes_generated_ones(root, capsy
     captured = capsys.readouterr()
     assert "mail.search_limit = 3" in captured.out and "environment; KBMAIL_MAIL__SEARCH_LIMIT" in captured.out
     assert "no longer read" in captured.err
+
+
+# ---------------------------------------------------------------- mistakes in kbmail.yaml
+
+
+def _load(root, text, name="kbmail.yaml"):
+    (root / name).write_text(text, encoding="utf-8")
+    ws = Workspace(root)
+    ws.config  # noqa: B018
+    return ws
+
+
+@pytest.mark.parametrize(
+    "emails", ["A@x.com, b@x.com", "[A@x.com, b@x.com]", "['A@x.com; b@x.com']", "\n    - A@x.com\n    - b@x.com"]
+)
+def test_addresses_can_be_written_with_or_without_brackets(root, emails):
+    assert _load(root, f"me:\n  emails: {emails}\n").me_emails == {"a@x.com", "b@x.com"}
+
+
+def test_a_list_setting_with_one_value(root):
+    ws = _load(root, "outlook:\n  folders: Inbox/Projects\nprivacy:\n  extra_patterns: 'PRJ-\\d{4,6}'\nareas: infra\n")
+    assert ws.cfg("outlook.folders") == ["Inbox/Projects"] and ws.area_names == ["infra"]
+    assert ws.cfg("privacy.extra_patterns") == [r"PRJ-\d{4,6}"]  # the comma belongs to the pattern
+    ws = _load(root, "areas:\n  - name: payments\n    keywords: invoice, sepa\n")
+    assert ws.areas == [{"name": "payments", "description": "", "keywords": ["invoice", "sepa"]}]
+
+
+def test_misspelled_settings_are_named(root, capsys):
+    text = "labelling:\n  batch_size: 5\noutlook:\n  include_subfolder: true\nareas:\n  - {name: a, keyword: [x]}\n"
+    (warning,) = _load(root, text).config_warnings
+    assert "labelling (did you mean labeling?)" in warning and "kbmail.yaml" in warning
+    assert "outlook.include_subfolder (did you mean include_subfolders?)" in warning
+    assert "areas.a.keyword (did you mean keywords?)" in warning
+    assert main(["-w", str(root), "label", "counts"]) == 0
+    assert capsys.readouterr().err.count("labelling") == 1
+    (warning,) = _load(root, "sync:\n  teams: true\nrules:\n  a: 1\n").config_warnings  # from earlier versions
+    assert "sync.teams, rules;" in warning
+
+
+def test_own_names_are_not_misspelled(root):
+    (root / "kbmail.yaml").write_text("wiki:\n  half_life_days: {permanent: 9999}\n", encoding="utf-8")
+    fields = (
+        "fields: {name: cn, badge: [x-badge], office: }\nrelations: {boss: {id: x-boss}}\nviews: {card: {A: '{cn}'}}\n"
+    )
+    ws = _load(root, fields + "serach_base: x\n", "config/directory.yaml")
+    assert ws.config_warnings == [
+        "ignoring unknown setting(s) in directory.yaml: directory.serach_base (did you mean search_base?); "
+        "see `kbmail config show` for valid names"
+    ]
+    d = ws.config["directory"]
+    assert d["fields"]["name"] == ["cn"] and d["fields"]["badge"] == ["x-badge"] and d["fields"]["office"] is None
+    assert d["fields"]["title"] == ["title"] and d["relations"]["boss"] == {"id": ["x-boss"]}
+    assert ws.cfg("wiki.half_life_days")["permanent"] == 9999 and ws.cfg("wiki.half_life_days")["fast"] == 30
+
+
+def test_the_templates_have_no_unknown_settings(root):
+    example = (root / "config/directory.example.yaml").read_text(encoding="utf-8")
+    assert _load(root, example, "config/directory.yaml").config_warnings == []
+    init_workspace(root.parent / "new")
+    ws = Workspace(root.parent / "new")
+    assert ws.config and ws.config_warnings == []
+
+
+def test_empty_settings_are_not_set(root):
+    ws = _load(root, "outlook:\n  # days: 60\nlabeling:\n  limit:\n  batch_size:\nareas:\n")
+    assert ws.cfg("outlook.days") == 30 and ws.cfg("labeling.batch_size") == 40 and ws.areas == []
+    assert ws.config_sources["labeling.batch_size"] == "default"
+
+
+@pytest.mark.parametrize(
+    "text, problem",
+    [
+        ("me:\n  emails: [a@x.com\nareas: [a]\n", "line 3"),
+        ("outlook:\n  days: soon\n", "`outlook.days`='soon'"),
+        ("outlook:\n  days: yes\n", "`outlook.days` must be a number"),
+        ("copilot:\n  vision: 5\n", "`copilot.vision` must be true or false"),
+        ("outlook: 30\n", "below `outlook`"),
+        ("me:\n  name: [a, b]\n", "`me.name` must be a single value"),
+        ("areas:\n  payments: x\n", "`areas` must be a list"),
+        ("areas:\n  - description: x\n", "area 1 has no `name`"),
+        ("just text\n", "name: value"),
+    ],
+)
+def test_a_setting_that_cannot_be_used_is_an_error_with_its_name(root, capsys, text, problem):
+    (root / "kbmail.yaml").write_text(text, encoding="utf-8")
+    assert main(["-w", str(root), "areas", "list"]) == 2
+    err = capsys.readouterr().err
+    assert "kbmail.yaml" in err and problem in err and "Traceback" not in err
+
+
+def test_a_settings_file_in_another_encoding_is_named(root, capsys):
+    (root / "kbmail.yaml").write_text("me:\n  name: 张伟\n", encoding="gbk")
+    assert main(["-w", str(root), "status"]) == 2
+    assert "kbmail.yaml is not UTF-8 text" in capsys.readouterr().err

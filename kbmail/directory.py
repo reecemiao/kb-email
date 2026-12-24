@@ -21,6 +21,7 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import sys
 from datetime import datetime, timedelta
 
 from kbmail import hosts
@@ -123,9 +124,7 @@ def load_config(path: str | None = None, ws: Workspace | None = None) -> dict:
     ~/.kbmail/directory.yaml (so `kbmail directory lookup` also works outside a workspace)."""
     from pathlib import Path
 
-    import yaml
-
-    from kbmail.workspace import DEFAULT_CONFIG, deep_merge
+    from kbmail.workspace import DEFAULT_CONFIG, deep_merge, read_settings
 
     base = ws.config["directory"] if ws is not None else DEFAULT_CONFIG["directory"]
     if path is None and ws is not None:
@@ -133,8 +132,9 @@ def load_config(path: str | None = None, ws: Workspace | None = None) -> dict:
     candidates = [Path(path)] if path else [Path(p) for p in [os.environ.get(CONFIG_ENV)] if p] + [user_config_path()]
     for f in candidates:
         if f.is_file():
-            data = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
-            data = data.get("directory", data) if isinstance(data, dict) else {}
+            data, warnings = read_settings(f, "directory")
+            for w in warnings:
+                print(f"warning: {w}", file=sys.stderr)
             return deep_merge(base, data)
     if path:
         raise DirectoryError(f"{path} not found")

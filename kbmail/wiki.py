@@ -7,6 +7,8 @@ Python does the bookkeeping that LLMs are bad at:
 * state/wiki_snapshots/     - copy of each ingested raw file, used to send Copilot
                               only a diff when a raw file changes
 * work/wiki/QUEUE.md        - new / changed (with diff) / deleted raw files
+* work/wiki/queues.json     - which version of each file the last queues listed, so that `mark` never
+                              records a file that came in or changed after Copilot read its queue
 * work/wiki/LINT.md         - structural problems + stale (decayed) pages
 * state/wiki_graph.json     - typed graph built from front-matter relations + wikilinks
 """
@@ -35,11 +37,13 @@ from kbmail.textutil import (
     short_hash,
     slugify,
 )
-from kbmail.workspace import Workspace
+from kbmail.workspace import Workspace, WorkspaceError
 
 MANIFEST = "state/wiki_manifest.json"
 SNAPDIR = "state/wiki_snapshots"
 QUEUE = "work/wiki/QUEUE.md"
+QUEUES = "work/wiki/queues.json"
+KEEP_QUEUES = 20
 LINT = "work/wiki/LINT.md"
 GRAPH = "state/wiki_graph.json"
 AUDIT = "state/wiki_audit.jsonl"
@@ -151,8 +155,13 @@ def _snap(ws: Workspace, rel: str) -> Path:
     return ws.path(SNAPDIR, short_hash(rel, 16) + ".md")
 
 
+def _manifest(ws: Workspace) -> dict:
+    """Without the absolute paths that earlier versions recorded: they could only show up as deleted files."""
+    return {rel: v for rel, v in ws.load_json(MANIFEST, {}).items() if rel.startswith("raw/")}
+
+
 def compute_queue(ws: Workspace) -> dict[str, list[str]]:
-    man = ws.load_json(MANIFEST, {})
+    man = _manifest(ws)
     files = _raw_files(ws)
     new, changed = [], []
     for rel, f in files.items():
@@ -183,7 +192,7 @@ def redact_sources(ws: Workspace, log=print) -> int:
     """Apply the current redaction to everything already in raw/ and to the snapshots of it: documents, web pages and
     threads that are not converted again (`kbmail kb convert --force`). A file that differs from what the wiki has
     ingested only by a redaction is not queued again."""
-    man = ws.load_json(MANIFEST, {})
+    man = _manifest(ws)
     n = 0
     for rel, f in _raw_files(ws).items():
         n += _redact_file(ws, f)
@@ -207,13 +216,27 @@ def _citing_pages(ws: Workspace, rel: str) -> list[str]:
     return out
 
 
+def _record_queue(ws: Workspace, q: dict[str, list[str]]) -> str:
+    """Keep what a queue lists, with the hash of each file (None: deleted), and return the queue's id."""
+    files = {rel: _content_hash(ws.path(rel).read_bytes()) for rel in q["new"] + q["changed"]}
+    files |= dict.fromkeys(q["deleted"])
+    qid = short_hash(json.dumps(files, sort_keys=True), 6)
+    queues = ws.load_json(QUEUES, {})
+    queues.pop(qid, None)
+    queues[qid] = {"written": now_iso(), "files": files}
+    ws.save_json(QUEUES, dict(list(queues.items())[-KEEP_QUEUES:]))
+    return qid
+
+
 def write_queue(ws: Workspace, max_diff_lines: int = 250, log=print) -> dict:
     q = compute_queue(ws)
+    qid = _record_queue(ws, q)
     lines = [
-        f"# Wiki ingest queue ({now_iso()})",
+        f"# Wiki ingest queue {qid} ({now_iso()})",
         "",
-        "Process with `/kb-wiki-ingest`. After each file is fully integrated, run "
-        "`kbmail wiki mark <path>` (or `kbmail wiki mark --all` at the end).",
+        f"Process with `/kb-wiki-ingest`. After each file is fully integrated, run `kbmail wiki mark --queue {qid} "
+        f"<path>`, or `kbmail wiki mark --queue {qid} --all` when everything below is done. A file that comes in or "
+        "changes in the meantime stays queued.",
         "",
         f"## New raw files ({len(q['new'])})",
         "",
@@ -244,41 +267,66 @@ def write_queue(ws: Workspace, max_diff_lines: int = 250, log=print) -> dict:
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     counts = {k: len(v) for k, v in q.items()}
-    log(f"Wiki queue: {counts} -> {QUEUE}")
+    log(f"Wiki queue {qid}: {counts} -> {QUEUE}")
     return counts
 
 
-def mark(ws: Workspace, paths: list[str], all_queued: bool = False, log=print) -> int:
-    man = ws.load_json(MANIFEST, {})
-    q = compute_queue(ws)
-    if all_queued:
-        paths = q["new"] + q["changed"] + q["deleted"]
-    n = 0
+def mark(ws: Workspace, paths: list[str], all_queued: bool = False, queue: str | None = None, log=print) -> list[str]:
+    """Record raw files as ingested: the ones in `paths`, or with `all_queued` everything a queue lists.
+
+    `queue` is the id of the queue the caller worked through (`all_queued` without one: the last queue written). A file
+    then only counts if it still is what that queue listed. Returns the files that were not marked."""
+    man, files = _manifest(ws), _raw_files(ws)
+    listed = None
+    if queue or all_queued:
+        queues = ws.load_json(QUEUES, {})
+        queue = queue or next(reversed(queues), "")
+        if queue not in queues:
+            raise WorkspaceError(f"There is no wiki queue {queue!r} (any more). Run `kbmail wiki queue` for a new one.")
+        listed = queues[queue]["files"]
+    # As the manifest has them, however they were typed: with backslashes, absolute, with a leading ./
+    names = listed if all_queued else dict.fromkeys(ws.rel(ws.path(p.replace("\\", "/"))) for p in paths)
+    n, before, unknown, later = 0, 0, [], []
     audit = ws.path(AUDIT)
     audit.parent.mkdir(parents=True, exist_ok=True)
     with audit.open("a", encoding="utf-8", newline="\n") as log_f:
-        for rel in paths:
-            rel = rel.replace("\\", "/").lstrip("./")
-            f = ws.path(rel)
-            if not f.exists():
-                if rel in man:
-                    del man[rel]
-                    _snap(ws, rel).unlink(missing_ok=True)
-                    log_f.write(json.dumps({"at": now_iso(), "op": "forget", "raw": rel}) + "\n")
-                    n += 1
+        for rel in names:
+            data = files[rel].read_bytes() if rel in files else None
+            now = None if data is None else _content_hash(data)
+            if man.get(rel, {}).get("sha256") == now:  # as ingested before, or deleted and forgotten
+                before += data is not None
+                unknown += [rel] if data is None and rel not in (listed or {}) else []
                 continue
-            data = f.read_bytes()
-            op = "update" if rel in man else "ingest"
-            man[rel] = {"sha256": _content_hash(data), "ingested_at": now_iso()}
-            snap = _snap(ws, rel)
-            snap.parent.mkdir(parents=True, exist_ok=True)
-            snap.write_bytes(data)
+            if listed is not None and (rel not in listed or listed[rel] != now):
+                later.append(rel)
+                continue
+            if data is None:
+                op = "forget"
+                del man[rel]
+            else:
+                op = "update" if rel in man else "ingest"
+                man[rel] = {"sha256": now, "ingested_at": now_iso()}
+                _snap(ws, rel).parent.mkdir(parents=True, exist_ok=True)
+                _snap(ws, rel).write_bytes(data)
             log_f.write(json.dumps({"at": now_iso(), "op": op, "raw": rel}) + "\n")
             n += 1
     ws.save_json(MANIFEST, man)
+    current = {_snap(ws, rel) for rel in man}
+    for snap in ws.path(SNAPDIR).glob("*.md"):
+        if snap not in current:
+            try:
+                snap.unlink()
+            except OSError:
+                pass  # open in another program: next time
     ws.record_run("wiki_mark", files=n)
-    log(f"Marked {n} raw file(s) as ingested.")
-    return n
+    log(f"Marked {n} raw file(s) as ingested" + (f"; {before} already were." if before else "."))
+    if later:
+        log(f"Not marked, because they came in or changed after queue {queue} was written: {', '.join(later)}")
+    if unknown:
+        log(f"Not marked, because there is no such file in raw/: {', '.join(unknown)}")
+    if all_queued and (waiting := sum(map(len, compute_queue(ws).values()))):
+        log(f"{waiting} raw file(s) are still waiting: `kbmail wiki queue`.")
+    return later + unknown
 
 
 # ---------------------------------------------------------------- pages / graph
@@ -311,7 +359,7 @@ def _resolver(pages: dict[str, dict]):
     return resolve
 
 
-def build_graph(ws: Workspace, pages: dict | None = None) -> dict:
+def build_graph(ws: Workspace, pages: dict | None = None, save: bool = True) -> dict:
     pages = pages or load_pages(ws)
     resolve = _resolver(pages)
     edges = []
@@ -335,7 +383,8 @@ def build_graph(ws: Workspace, pages: dict | None = None) -> dict:
             )
     nodes = {k: {"title": pg["meta"].get("title", k), "type": pg["meta"].get("type", "")} for k, pg in pages.items()}
     graph = {"built": now_iso(), "nodes": nodes, "edges": edges}
-    ws.save_json(GRAPH, graph)
+    if save:
+        ws.save_json(GRAPH, graph)
     return graph
 
 
@@ -465,7 +514,7 @@ def search(ws: Workspace, query: str, limit: int = 10, include_raw: bool = False
     bm = BM25(docs).search(query, limit=50)
     rankings = [[k for k, _ in bm]]
     if expand and bm:
-        graph = build_graph(ws, pages)
+        graph = build_graph(ws, pages, save=False)
         gscore: dict[str, float] = {}
         for k, s in bm[:5]:
             for n, d in neighbors(graph, k, 1).items():
@@ -509,5 +558,5 @@ def status(ws: Workspace) -> dict:
         "queue_new": len(q["new"]),
         "queue_changed": len(q["changed"]),
         "queue_deleted": len(q["deleted"]),
-        "raw_ingested": len(ws.load_json(MANIFEST, {})),
+        "raw_ingested": len(_manifest(ws)),
     }

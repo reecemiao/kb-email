@@ -136,8 +136,8 @@ needed for work (no health, family, salary, private contact details).
 ## 8. Operations
 
 * **Ingest (delta)**, `/kb-wiki-ingest`: process `work/wiki/QUEUE.md`. For each new raw file: create
-  its episode page, update or create semantic pages, update relations, `index.md`, `log.md`, then
-  `kbmail wiki mark <raw path>`. For changed files integrate only the diff; for deleted files remove the
+  its episode page, update or create semantic pages, update relations, `index.md`, `log.md`, then mark it
+  with the command at the top of the queue. For changed files integrate only the diff; for deleted files remove the
   source from `sources`, lower confidence of claims that depended only on it, and mark pages `stale` when
   nothing supports them anymore.
 * **Query**, `/kb-ask`: `kbmail wiki search "<question>"`, read the hits and their graph neighbours,

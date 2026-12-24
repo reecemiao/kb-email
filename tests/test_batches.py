@@ -16,6 +16,7 @@ from kbmail.labels import (
     save_labels,
     set_label,
 )
+from kbmail.records import message_index
 from kbmail.status import collect
 from kbmail.workspace import Workspace
 from tests.conftest import make_eml
@@ -154,3 +155,21 @@ def test_kb_selection_can_be_corrected_the_same_way(mails):
     assert main(["-w", str(ws.root), "kb", "import"]) == 0
     assert set(ws.load_json(kb.SELECTION)) == set(b["threads"]) and _open(ws, kb.SELECT_BATCHES) == {}
     assert len(questions.load(ws)) == 1
+
+
+def test_kb_batches_show_as_much_of_a_mail_as_the_setting_says(ws, tmp_path):
+    body = "word " * 1000 + "THE-END"
+    make_eml(tmp_path / "1.eml", subject="Long", frm="Dan <dan@contoso.com>", to=["taro@contoso.com"], body=body)
+    import_eml(ws, [str(tmp_path)], log=quiet)
+    labels = load_labels(ws)
+    for rec in message_index(ws).all():
+        set_label(labels, rec["id"], ["infra"], "confirmed", "user", 1.0, "test")
+    save_labels(ws, labels)
+    shown = []
+    for limit in (6000, 300):
+        ws.config["kb"]["message_chars"] = limit
+        (batch,) = kb.prepare_select(ws, log=quiet)
+        text = ws.path(batch).read_text(encoding="utf-8")
+        shown.append((text.count("word "), "THE-END" in text))
+        ws.path("state/kb_select_batches.json").unlink()
+    assert shown == [(1000, True), (60, False)]

@@ -447,7 +447,7 @@ def test_eml_cancellation_without_a_note_is_not_imported(ws, tmp_path):
             body=body,
             attachments=[("invite.ics", ics, "text", "calendar")],
         )
-    assert import_eml(ws, [str(d)], log=quiet) == 1
+    assert import_eml(ws, [str(d)], log=quiet)["imported"] == 1
     (rec,) = message_index(ws).all()
     meta, body = read_message(ws, rec)
     assert meta["message_class"] == "IPM.Schedule.Meeting.Canceled"

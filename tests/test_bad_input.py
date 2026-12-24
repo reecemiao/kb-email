@@ -9,7 +9,7 @@ from kbmail import kb, people, questions
 from kbmail.cli import main
 from kbmail.importers import import_eml
 from kbmail.labels import load_labels, save_labels, set_label
-from kbmail.records import message_index
+from kbmail.records import message_index, read_message
 from kbmail.status import collect
 from kbmail.svg2mermaid import convert
 from kbmail.workspace import Workspace
@@ -150,3 +150,39 @@ def test_a_failing_step_is_reported_and_the_steps_after_it_still_run(two_threads
     ws.path("review/images/descriptions.yaml").unlink()
     assert main(["-w", str(ws.root), "sync", "--no-export"]) == 0
     assert collect(Workspace(ws.root))["sync_problems"] == []
+
+
+# ---------------------------------------------------------------- saved .eml files
+
+
+def _eml(path, charset, body, kind="plain"):
+    head = f"From: a@x.com\nTo: taro@contoso.com\nSubject: {path.stem}\nContent-Type: text/{kind}{charset}\n"
+    path.write_bytes(head.encode() + b"Content-Transfer-Encoding: 8bit\n\n" + body)
+
+
+@pytest.mark.parametrize(
+    "charset, text, encoding",
+    [
+        ("; charset=x-unknown", "价格 40 元", "utf-8"),
+        ("; charset=x-unknown", "Müller: 40 €", "cp1252"),
+        ("; charset=x-gbk", "价格 40 元", "gbk"),
+        ("; charset=us-ascii", "价格 40 元", "utf-8"),
+        ("", "价格 40 元", "utf-8"),
+    ],
+)
+def test_a_mail_with_an_unknown_or_wrong_character_set_is_read(ws, tmp_path, charset, text, encoding):
+    _eml(tmp_path / "plain.eml", charset, text.encode(encoding))
+    _eml(tmp_path / "html.eml", charset, f"<p>{text}</p>".encode(encoding), kind="html")
+    assert import_eml(ws, [str(tmp_path)], log=quiet) == {"imported": 2, "failed": []}
+    for rec in message_index(ws).all():
+        assert read_message(ws, rec)[1].strip() == text
+
+
+def test_a_mail_file_that_cannot_be_imported_is_reported(ws, tmp_path, capsys):
+    for n in (1, 3):
+        _eml(tmp_path / f"{n}.eml", "; charset=utf-8", b"Hi.")
+    (tmp_path / "2.eml").mkdir()  # can't be read
+    assert main(["-w", str(ws.root), "import-eml", str(tmp_path), str(tmp_path / "typo.eml")]) == 1
+    out = capsys.readouterr().out
+    assert "2.eml: " in out and "typo.eml: FileNotFoundError" in out and "2 file(s) FAILED" in out
+    assert sorted(r["subject"] for r in message_index(ws).all()) == ["1", "3"]

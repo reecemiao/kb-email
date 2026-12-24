@@ -14,7 +14,9 @@ For each **new** raw file (one at a time, smallest first unless the user says ot
    apply supersession when facts change; record contradictions under `## Open questions`.
 4. Promote repeated patterns (3+ episodes) into `wiki/procedures/`.
 5. Update `wiki/index.md` and append to `wiki/log.md`.
-6. Run `kbmail wiki mark <raw path>`.
+6. Mark it as done with the `kbmail wiki mark --queue <id> <raw path>` command from the top of the queue. Always give
+   the id of the queue you read: a scheduled sync may write a new one while you work, and what you have not seen
+   must stay queued.
 
 For each **changed** file: integrate only the diff shown in the queue (new messages, corrected facts);
 update the episode page (summary, facts, action items) and affected semantic pages; mark it. Lines
@@ -24,4 +26,5 @@ set `status: stale` when nothing supports a page anymore; mark it.
 
 Facts from `raw/notes/` are the user's own answers: confidence 0.9+, and they override email claims.
 Unclear points → `kbmail questions add "..." --context "<raw file>" --step wiki-ingest`.
-When the queue is empty, run `kbmail wiki lint` and report the summary.
+When you are through, run `kbmail wiki queue` again and work on what came in meanwhile. When the queue is empty,
+run `kbmail wiki lint` and report the summary.

@@ -15,10 +15,14 @@ from kbmail.workspace import Workspace, WorkspaceError, init_workspace
 
 def _ws(args) -> Workspace:
     ws = Workspace.find(args.workspace)
+    _load_config(ws)
+    return ws
+
+
+def _load_config(ws: Workspace) -> None:
     ws.config  # noqa: B018 - load now so config problems surface before any work starts
     for w in ws.config_warnings:
         print(f"warning: {w}", file=sys.stderr)
-    return ws
 
 
 # ---------------------------------------------------------------- handlers
@@ -69,7 +73,7 @@ def cmd_export(args):
 def cmd_import_eml(args):
     from kbmail.importers import import_eml
 
-    import_eml(_ws(args), args.paths, force=args.force)
+    return 1 if import_eml(_ws(args), args.paths, force=args.force)["failed"] else 0
 
 
 def cmd_sync(args):
@@ -336,7 +340,17 @@ def cmd_wiki(args):
     if args.action == "queue":
         wiki.write_queue(ws)
     elif args.action == "mark":
-        wiki.mark(ws, args.paths, all_queued=args.all)
+        if args.all and not args.queue:
+            print(
+                f"Say which queue you worked through: `kbmail wiki mark --queue <id> --all`. The id is at the top of "
+                f"{wiki.QUEUE}. Files that came in after it was written stay queued.",
+                file=sys.stderr,
+            )
+            return 2
+        if not args.all and not args.paths:
+            print("say which raw files: `kbmail wiki mark --queue <id> <path>...` or --all", file=sys.stderr)
+            return 2
+        return 1 if wiki.mark(ws, args.paths, args.all, args.queue) else 0
     elif args.action == "lint":
         wiki.lint(ws)
     elif args.action == "search":
@@ -364,6 +378,8 @@ def cmd_directory(args):
     try:
         if args.action == "init":
             return _directory_init(ws, args.config)
+        if ws is not None:
+            _load_config(ws)
         if args.action == "sync":
             if ws is None:
                 raise directory.DirectoryError("sync needs a kbmail workspace (it feeds the people digest)")
@@ -726,7 +742,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("wiki", help="wiki bookkeeping: delta queue, mark, lint, search, graph")
     s.add_argument("action", choices=["queue", "mark", "lint", "search", "graph", "status"])
     s.add_argument("paths", nargs="*", help="(mark) raw files that were ingested")
-    s.add_argument("--all", action="store_true", help="(mark) everything in the queue")
+    s.add_argument("--all", action="store_true", help="(mark) everything in that queue")
+    s.add_argument("--queue", metavar="ID", help="(mark) the queue you worked through; the id is in QUEUE.md")
     s.add_argument("--query", "-q", nargs="+", dest="query", help="(search) query text")
     s.add_argument("-n", "--limit", type=int, help="(search) number of results (default: wiki.search_limit)")
     s.add_argument("--raw", action=toggle, help="(search) include raw/ sources (default: wiki.search_raw)")

@@ -17,9 +17,11 @@ config key, so every default can be set in kbmail.yaml.
 from __future__ import annotations
 
 import copy
+import difflib
 import json
 import os
 import re
+import time
 from datetime import date
 from pathlib import Path
 
@@ -81,6 +83,7 @@ DEFAULT_CONFIG: dict = {
     "triage": {"days": 14, "follow_up_after_days": 3},
     "mail": {"search_limit": 15},
     "style": {"samples": 40},
+    "teams": {"day_first": None},
     "sync": {"export": True, "skip_export_within_hours": 0, "warn_after_days": 2},
     "wiki": {
         "half_life_days": {"fast": 30, "normal": 180, "slow": 730},
@@ -167,7 +170,7 @@ CONFIG_HELP: dict[str, str] = {
     "calibration.after_corrections": "area calibration is due after this many corrected Copilot labels...",
     "calibration.min_correction_rate": "...if they are at least this share of the reviewed Copilot labels",
     "kb.include_auto_labels": "mail labeled like its thread (not reviewed itself) can feed the KB",
-    "kb.message_chars": "max characters per message in KB selection batches",
+    "kb.message_chars": "max characters per message in KB selection batches (lower it if they get too large)",
     "kb.select_batch_threads": "threads per KB selection batch (kb prepare --batch-threads)",
     "copilot.vision": "true if Copilot may look at images",
     "images.min_bytes": "ignore smaller images (logos, signature icons)",
@@ -182,6 +185,8 @@ CONFIG_HELP: dict[str, str] = {
     "triage.follow_up_after_days": "flag my unanswered questions after N days",
     "mail.search_limit": "results for `kbmail mail` (-n)",
     "style.samples": "sent messages collected by `kbmail style` (-n)",
+    "teams.day_first": "true if your Teams writes 5 November as 05/11, false for 11/05; only needed when a copied chat "
+    "has no date that shows it (empty = guess, and say so)",
     "sync.export": "export from Outlook during `kbmail sync` (--[no-]export)",
     "sync.skip_export_within_hours": "skip the export when the last one finished less than this many hours ago "
     "(--skip-export-within; 0 = always export)",
@@ -232,6 +237,131 @@ def deep_merge(base: dict, override: dict) -> dict:
 
 class WorkspaceError(RuntimeError):
     pass
+
+
+_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.5, 2.0)  # seconds
+
+
+def _patiently(path: Path, done: str, fn):
+    """Read or replace a file that another program may have open at this moment: a virus scanner, a backup client, a
+    second kbmail command. Windows refuses then, nearly always for a fraction of a second."""
+    for wait in (*_WAITS, None):
+        try:
+            return fn()
+        except PermissionError as e:
+            if wait is None:
+                raise WorkspaceError(
+                    f"{path} can't be {done} ({e.strerror}): another program has it open, or it is protected. "
+                    "Close it there and run the command again."
+                ) from e
+            time.sleep(wait)
+
+
+def read_file(path: Path) -> str | None:
+    """The text of a file, or None when there is no such file."""
+    try:
+        return _patiently(path, "read", lambda: path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
+def write_file(path: Path, text: str) -> None:
+    """Replace a text file (UTF-8, LF) as a whole, so nobody ever finds half of it, not even after a crash."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # The process id: commands that don't take the workspace lock may write the same cache at the same time.
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8", newline="\n")
+        _patiently(path, "saved", lambda: os.replace(tmp, path))
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------- settings files
+
+# Sections whose keys are names the user makes up, with what a value looks like (None = anything).
+_OWN_NAMES: dict = {
+    "directory.fields": [],
+    "directory.relations": {"dn": [], "id": [], "name": []},
+    "directory.views": None,
+    "directory.computed": None,
+    "wiki.half_life_days": 0,
+}
+_AREA_KEYS = ("name", "description", "keywords")
+_PATTERNS = ("outlook.boilerplate_lines", "cleanup.extra_patterns", "privacy.extra_patterns")  # may contain commas
+
+
+def _unknown(name: str, known) -> str:
+    close = difflib.get_close_matches(name.rsplit(".", 1)[-1], known, 1, 0.75)
+    return name + (f" (did you mean {close[0]}?)" if close else "")
+
+
+def _checked(value, default, key: str, unknown: list[str]):
+    """A value from a settings file in the type of its default: `emails: a@b.c` without brackets becomes a list, and
+    a section without settings is not set. Adds the names kbmail doesn't know to `unknown`; raises WorkspaceError
+    for a value it can't use."""
+    if isinstance(default, dict):
+        if not isinstance(value, dict):
+            raise WorkspaceError(f"{f'below `{key}`' if key else 'here'}, kbmail expects `name: value` lines")
+        out = {}
+        for k, v in value.items():
+            name = f"{key}.{k}" if key else str(k)
+            if key in _OWN_NAMES:  # an empty value switches the default of that name off
+                shape = _OWN_NAMES[key]
+                out[k] = v if v is None or shape is None else _checked(v, shape, name, unknown)
+            elif k not in default:
+                unknown.append(_unknown(name, default))
+            elif v is not None:
+                out[k] = _checked(v, default[k], name, unknown)
+        return out
+    if isinstance(default, list):
+        if isinstance(value, dict):
+            raise WorkspaceError(f"`{key}` must be a list")
+        if isinstance(value, str) and key not in _PATTERNS:
+            value = coerce(value, default, f"`{key}`")  # split at commas, as in an environment variable
+        items = [x for x in (value if isinstance(value, list) else [value]) if x is not None]
+        if key == "areas":
+            for a in (x for x in items if isinstance(x, dict)):
+                unknown += [_unknown(f"areas.{a.get('name')}.{k}", _AREA_KEYS) for k in a if k not in _AREA_KEYS]
+        return [x if isinstance(x, dict) else str(x) for x in items]
+    if isinstance(value, dict | list):
+        raise WorkspaceError(f"`{key}` must be a single value")
+    if isinstance(default, str):
+        return str(value)
+    if isinstance(value, str):
+        return coerce(value, default, f"`{key}`")
+    if isinstance(default, bool):
+        if value not in (0, 1):
+            raise WorkspaceError(f"`{key}` must be true or false")
+        return bool(value)
+    if default is not None and (isinstance(value, bool) or not isinstance(value, int | float)):
+        raise WorkspaceError(f"`{key}` must be a number")
+    return value
+
+
+def read_settings(path: Path, section: str = "") -> tuple[dict, list[str]]:
+    """(settings, warnings) from kbmail.yaml, or from a file that holds one section of it (`directory`)."""
+    if not path.exists():
+        return {}, []
+    unknown: list[str] = []
+    try:
+        with path.open(encoding="utf-8") as f:  # as a file, so that a YAML error names it with the line
+            data = yaml.safe_load(f)
+        if section and isinstance(data, dict):
+            data = data.get(section, data)
+        if data is not None:
+            data = _checked(data, DEFAULT_CONFIG[section] if section else DEFAULT_CONFIG, section, unknown)
+    except UnicodeDecodeError as e:
+        raise WorkspaceError(f"{path} is not UTF-8 text. Save it again with the encoding UTF-8.") from e
+    except (OSError, yaml.YAMLError, WorkspaceError) as e:
+        raise WorkspaceError(f"{path}: {e}") from e
+    if unknown:
+        names = ", ".join(unknown)
+        unknown = [f"ignoring unknown setting(s) in {path.name}: {names}; see `kbmail config show` for valid names"]
+    return data or {}, unknown
 
 
 # ---------------------------------------------------------------- environment
@@ -411,12 +541,10 @@ class Workspace:
     @property
     def config(self) -> dict:
         if self._config is None:
-            p = self.path(CONFIG_NAME)
-            user = (yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {}) or {}
-            dp = self.path(DIRECTORY_FILE)
-            dfile = (yaml.safe_load(dp.read_text(encoding="utf-8")) if dp.exists() else {}) or {}
-            dfile = dfile.get("directory", dfile) if isinstance(dfile, dict) else {}
-            env, env_sources, self.config_warnings = env_overrides(self.root)
+            user, warnings = read_settings(self.path(CONFIG_NAME))
+            dfile, more = read_settings(self.path(DIRECTORY_FILE), "directory")
+            env, env_sources, env_warnings = env_overrides(self.root)
+            self.config_warnings = [*warnings, *more, *env_warnings]
             self._config = deep_merge(deep_merge(deep_merge(DEFAULT_CONFIG, user), {"directory": dfile}), env)
             self.config_sources = {".".join(k): "default" for k in _leaf_paths(DEFAULT_CONFIG)}
             for k in _leaf_paths(user):
@@ -441,15 +569,16 @@ class Workspace:
     @property
     def areas(self) -> list[dict]:
         out = []
-        for a in self.config.get("areas") or []:
+        for n, a in enumerate(self.config.get("areas") or [], 1):
             if isinstance(a, str):
                 a = {"name": a}
+            if not a.get("name"):
+                raise WorkspaceError(f"{CONFIG_NAME}: area {n} has no `name`")
+            keywords = a.get("keywords") or []
+            if isinstance(keywords, str):
+                keywords = [k.strip() for k in keywords.split(",") if k.strip()]
             out.append(
-                {
-                    "name": str(a["name"]).strip(),
-                    "description": a.get("description", ""),
-                    "keywords": a.get("keywords", []) or [],
-                }
+                {"name": str(a["name"]).strip(), "description": a.get("description") or "", "keywords": keywords}
             )
         return out
 
@@ -470,38 +599,27 @@ class Workspace:
 
     @property
     def me_emails(self) -> set[str]:
-        return {e.strip().lower() for e in (self.cfg("me.emails") or []) if e}
+        return {e.lower() for text in self.cfg("me.emails") or [] for e in re.split(r"[,;\s]+", text) if e}
 
     # ------------------------------------------------------------ json state
     def load_json(self, rel: str, default=None):
-        p = self.path(rel)
-        if not p.exists():
+        text = read_file(self.path(rel))
+        if text is None:
             return copy.deepcopy(default) if default is not None else {}
-        return json.loads(p.read_text(encoding="utf-8"))
+        return json.loads(text)
 
     def save_json(self, rel: str, obj) -> Path:
         p = self.path(rel)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1, default=str), encoding="utf-8", newline="\n")
-        os.replace(tmp, p)
+        write_file(p, json.dumps(obj, ensure_ascii=False, indent=1, default=str))
         return p
 
     def load_yaml(self, rel: str, default=None):
-        p = self.path(rel)
-        if not p.exists():
-            return copy.deepcopy(default)
-        data = yaml.safe_load(p.read_text(encoding="utf-8"))
+        data = yaml.safe_load(read_file(self.path(rel)) or "")
         return data if data is not None else copy.deepcopy(default)
 
     def save_yaml(self, rel: str, obj) -> Path:
         p = self.path(rel)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(p.suffix + ".tmp")  # write-then-rename, like save_json: never a half-written file
-        tmp.write_text(
-            yaml.safe_dump(obj, sort_keys=False, allow_unicode=True, width=120), encoding="utf-8", newline="\n"
-        )
-        os.replace(tmp, p)
+        write_file(p, yaml.safe_dump(obj, sort_keys=False, allow_unicode=True, width=120))
         return p
 
     # ------------------------------------------------------------ run log

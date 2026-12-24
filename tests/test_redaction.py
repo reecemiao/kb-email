@@ -180,6 +180,7 @@ def test_convert_force_applies_a_new_pattern_to_raw(credentials_mail):
     assert "PRJ-SECRET-4711" in _raw_text(ws)
     doc = ws.path("raw/docs/runbook.md")
     doc.write_text("---\nsource_file: 'Password: runbook.txt'\n---\n\nUse PRJ-SECRET-4711.\n", encoding="utf-8")
+    wiki.write_queue(ws, log=quiet)
     wiki.mark(ws, [], all_queued=True, log=quiet)
     ws = _with_extra_pattern(ws)
     kb.convert(ws, force=True, log=quiet)

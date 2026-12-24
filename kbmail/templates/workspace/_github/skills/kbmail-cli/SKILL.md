@@ -30,8 +30,8 @@ Commands that change state wait for each other, so never run two kbmail commands
 
 | command | what it does |
 |---|---|
-| `kbmail export [--days N] [--include-subfolders] [--all-folders] [--folder F]... [--no-calendar] [--calendar-only] [--force]` | Outlook mail + calendar (Windows); delta by default |
-| `kbmail import-eml <file-or-folder>...` | import saved .eml files |
+| `kbmail export [--days N] [--include-subfolders] [--all-folders] [--folder F]... [--no-calendar] [--calendar-only] [--force]` | Outlook mail + calendar (Windows); delta by default. Meetings moved or cancelled in the exported days are removed from the calendar |
+| `kbmail import-eml <file-or-folder>...` | import saved .eml files; one that can't be read is named and left out |
 | `kbmail teams paste [--title T] [--dry-run]` | import the Teams chat on the clipboard (Ctrl+A, Ctrl+C in the chat); adds only messages not imported yet |
 | `kbmail teams import-text <file.txt>... [--title T] [--dry-run]` | the same for copied chats saved to text files |
 
@@ -81,7 +81,7 @@ Commands that change state wait for each other, so never run two kbmail commands
 | command | what it does |
 |---|---|
 | `kbmail wiki queue` | new/changed (with diff)/deleted raw files → `work/wiki/QUEUE.md` |
-| `kbmail wiki mark <raw path>... \| --all` | record raw files as ingested |
+| `kbmail wiki mark --queue <id> <raw path>... \| --all` | record raw files as ingested; the id is at the top of `QUEUE.md`, and a file that came in or changed after that queue was written stays queued |
 | `kbmail wiki lint` | structural issues + stale pages → `work/wiki/LINT.md` |
 | `kbmail wiki search <query> [-n N] [--raw]` | hybrid BM25 + graph search |
 | `kbmail wiki graph [--page people/x] [--depth N]` | build the graph / Mermaid neighbourhood of a page |

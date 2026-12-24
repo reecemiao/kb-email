@@ -52,7 +52,7 @@ calibration:
 
 kb:
   include_auto_labels: true  # mail labeled like its thread (not reviewed itself) can feed the KB
-  message_chars: 6000
+  message_chars: 6000        # how much of each message Copilot sees when it selects threads
 
 copilot:
   vision: false            # true if Copilot in your VS Code may look at images

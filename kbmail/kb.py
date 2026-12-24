@@ -95,7 +95,7 @@ def prepare_select(ws: Workspace, batch_threads: int | None = None, log=print) -
     if not todo:
         log("No threads need KB assessment.")
         return []
-    chars = min(ws.cfg("kb.message_chars", 6000), 2500)
+    chars = ws.cfg("kb.message_chars", 6000)
     hist = History.of(ws)
     written = []
     for chunk in batched(todo, batch_threads):

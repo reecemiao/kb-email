@@ -66,6 +66,7 @@ def restored(ws, tmp_path):
     import_eml(ws, [str(d)], log=quiet)
     _select_all(ws)
     kb.convert(ws, log=quiet)
+    wiki.write_queue(ws, log=quiet)
     wiki.mark(ws, [], all_queued=True, log=quiet)
     ws = _clone(ws)
     import_eml(ws, [str(d / "2.eml")], log=quiet)

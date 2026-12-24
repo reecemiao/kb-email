@@ -70,6 +70,9 @@ git commit -m "Knowledge base snapshot"
 git push -u origin main
 ```
 
+If this folder is inside another git repository, it still gets its own. `kbmail git setup` doesn't change the other
+one; add this folder to its `.gitignore`.
+
 If `git add` prints `warning: in the working copy of '…', CRLF will be replaced by LF the next time
 Git touches it`, the files were written with Windows line endings (by an older kbmail, or by an
 editor). Nothing is wrong with them, but `kbmail git eol` converts them to LF, and the warnings stop.

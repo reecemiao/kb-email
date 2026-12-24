@@ -3,13 +3,15 @@
 import json
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
 from kbmail import gitops, images, kb, wiki
+from kbmail.cli import main
 from kbmail.importers import import_eml
 from kbmail.labels import load_labels, save_labels
-from kbmail.workspace import init_workspace, merge_managed_block
+from kbmail.workspace import Workspace, init_workspace, merge_managed_block
 from tests.test_pipeline import _label_everything
 
 quiet = lambda *a, **k: None
@@ -192,3 +194,58 @@ def test_git_eol_converts_crlf_text_and_leaves_binaries(populated):
     assert not any("Windows line endings" in m for m in msgs)
     out = subprocess.run(["git", "-C", str(ws.root), "add", "-A"], capture_output=True, text=True, check=True).stderr
     assert "CRLF" not in out
+
+
+# ---------------------------------------------------------------- a workspace inside another repository
+
+
+@pytest.fixture
+def project(tmp_path):
+    """Somebody's repository with a commit hook, and a workspace in a folder of it. Returns (repository, workspace)."""
+    outer = SimpleNamespace(root=tmp_path / "project")
+    init_workspace(outer.root / "my kb")
+    git(outer, "init", "-q", "-b", "main")
+    hook = outer.root / ".git/hooks/pre-commit"
+    hook.write_text("#!/bin/sh\necho checked >> hook.log\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    return outer, Workspace(outer.root / "my kb")
+
+
+def _hook_runs(outer):
+    git(outer, "commit", "-q", "--allow-empty", "-m", "x")
+    return (outer.root / "hook.log").exists()
+
+
+def test_setup_leaves_the_repository_around_the_workspace_alone(project, capsys):
+    outer, ws = project
+    for _ in range(2):
+        assert main(["-w", str(ws.root), "git", "setup"]) == 0
+    out = capsys.readouterr().out
+    assert "/my kb/ to the .gitignore" in out and out.count("Initialized") == 1
+    assert ".githooks" not in (outer.root / ".git/config").read_text(encoding="utf-8") and _hook_runs(outer)
+    assert git(ws, "config", "--local", "core.hooksPath").strip() == ".githooks"
+    assert git(ws, "rev-parse", "--show-prefix").strip() == ""  # a repository of its own
+
+
+def test_setup_refuses_a_workspace_that_another_repository_versions(project, capsys):
+    outer, ws = project
+    git(outer, "add", "my kb/kbmail.yaml")
+    assert main(["-w", str(ws.root), "git", "setup"]) == 2
+    err = capsys.readouterr().err
+    assert "belongs to the git repository" in err and "git check --staged" in err
+    assert not ws.path(".git").exists() and _hook_runs(outer)
+
+    # The check that the message recommends for the hook of that repository
+    ws.path("wiki/db.md").write_text("Connect with password: hunter2secret\n", encoding="utf-8")
+    git(outer, "add", "my kb/wiki/db.md")
+    assert main(["-w", str(ws.root), "git", "check", "--staged"]) == 1
+    assert "wiki/db.md: looks like a password" in capsys.readouterr().out
+
+
+def test_setup_points_out_hooks_that_an_earlier_version_switched_off(project):
+    outer, ws = project
+    git(outer, "config", "core.hooksPath", ".githooks")
+    out = []
+    gitops.setup(ws, log=out.append)
+    assert "config --unset core.hooksPath" in out[0]
+    assert git(outer, "config", "--local", "core.hooksPath").strip() == ".githooks"  # said, not changed

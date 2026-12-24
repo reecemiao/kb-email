@@ -1,6 +1,7 @@
 """Version a workspace with git / GitHub without leaking the mailbox.
 
-`kbmail git setup`  - git init (if needed) and enable the workspace's .githooks/pre-commit
+`kbmail git setup`  - git init (if needed) and enable the workspace's .githooks/pre-commit. A repository
+                      around the workspace is somebody else's: kbmail never changes its settings
 `kbmail git check`  - refuse raw mail exports, tokens, .env, extracted images, huge files and
                       text that still contains secrets; `--staged` checks what is about to be
                       committed (used by the pre-commit hook), otherwise everything git would track.
@@ -15,7 +16,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from kbmail.redact import secret_lines
 from kbmail.workspace import Workspace
@@ -60,8 +61,39 @@ def is_repo(ws: Workspace) -> bool:
         return False
 
 
+def _text(ws: Workspace, *args: str) -> str:
+    """What a git command prints; "" when it fails."""
+    return _git(ws, *args, check=False).stdout.decode("utf-8", "replace").strip()
+
+
+def _repository_around(ws: Workspace, log) -> None:
+    """The workspace is a folder in another repository: say so, and refuse when its files are versioned there."""
+    top, folder = _text(ws, "rev-parse", "--show-toplevel"), _text(ws, "rev-parse", "--show-prefix")
+    if _text(ws, "config", "--local", "core.hooksPath") == ".githooks" and not Path(top, ".githooks").exists():
+        log(
+            f"Note: the hooks of {top} are switched off, probably by `kbmail git setup` of an earlier version. "
+            f'To switch them on again: git -C "{top}" config --unset core.hooksPath'
+        )
+    if _text(ws, "ls-files"):
+        raise GitError(
+            f"{ws.root} belongs to the git repository {top}, which has files of it under version control. kbmail "
+            "doesn't change the settings of that repository.\n"
+            f'To check its commits, call `kbmail -w "{ws.root}" git check --staged` in its pre-commit hook.\n'
+            "To give the workspace a repository of its own, take it out of the other one first (in the workspace: "
+            "`git rm -r --cached .`, then commit) and run this command again."
+        )
+    log(
+        f"The workspace is in a folder of the git repository {top}. It gets a repository of its own. Add the line "
+        f"/{folder} to the .gitignore there, or `git add` in that repository will stumble over it."
+    )
+
+
 def setup(ws: Workspace, log=print) -> None:
-    if not is_repo(ws):
+    found = is_repo(ws)
+    if found and _text(ws, "rev-parse", "--show-prefix"):  # its top folder is above the workspace
+        _repository_around(ws, log)
+        found = False
+    if not found:
         _git(ws, "init", "-b", "main")
         log(f"Initialized a git repository in {ws.root}")
     _git(ws, "config", "core.hooksPath", ".githooks")

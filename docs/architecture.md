@@ -245,9 +245,11 @@ Raw files are built by kbmail alone; no Copilot step sits between selection and 
 and topics from `/kb-select`, thread, `source_version`, areas, period, participants, message ids), a
 `<!-- kbmail: ... -->` line, and `## Conversation` built from `thread.md`. There, each message becomes
 a `###` entry, attachments are `####` and their headings are pushed below them, and pointers to text
-already in the thread are left out. A thread waits until all its images are described. A raw file is
-rebuilt when the thread gets new messages, or when its rendered text changes (an image description or
-Mermaid diagram added or fixed); `kb_convert.json` keeps a hash of the rendered thread for that.
+already in the thread are left out. A code block that a mail leaves open ends with that mail, and a
+line in a mail that looks like one of kbmail's own headings gets a backslash. A thread waits until all
+its images are described. A raw file is rebuilt when the thread gets new messages, or when its rendered
+text changes (an image description or Mermaid diagram added or fixed); `kb_convert.json` keeps a hash of
+the rendered thread for that. A new value of `kb.LAYOUT` has all of them rebuilt once.
 
 After a restore from git, the export only has recent mail. When a raw file has messages that aren't exported here,
 its text is kept word for word and new messages are added below it (`kept` in `kb_convert.json`). Once the older

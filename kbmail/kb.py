@@ -47,6 +47,10 @@ CONVERTED = "state/kb_convert.json"
 SELECT_DIR = "work/kb_select"
 CONVERT_DIR = "work/convert"
 IMG_MARK = "[[IMAGE:{}]]"
+# The lines that give thread.md its structure. In the text of a mail or attachment they get a backslash, so that only
+# kbmail can write one.
+_OWN_LINE_RE = re.compile(r"^(?:## Message |### Attachment: )", re.M)
+LAYOUT = "2"  # of raw files: a new value has them all built once more. 2: code blocks can't hide messages
 GENERATED_MARK = "<!-- kbmail: generated from the mail by `kbmail kb assemble`; do not edit, it is rebuilt -->"
 # Left in work/convert/ by earlier versions (the /kb-format step); removed when a thread is assembled.
 OBSOLETE_WORK_FILES = ("summary.md",)
@@ -356,7 +360,7 @@ def _convert_message(ws: Workspace, reg: dict, tid: str, m: dict, quoting: dict,
     ]
     if m.get("cc"):
         out.append(f"- cc: {fmt_people(m.get('cc'), 20)}")
-    out += [f"- subject: {m.get('subject', '')}", "", text.strip(), ""]
+    out += [f"- subject: {m.get('subject', '')}", "", _OWN_LINE_RE.sub(r"\\\g<0>", text.strip()), ""]
     for a in meta.get("attachments") or []:
         if a.get("inline") and a.get("content_id") in cid_files and meta.get("html_file"):
             continue  # inline image, already placed in the body
@@ -376,7 +380,7 @@ def _convert_message(ws: Workspace, reg: dict, tid: str, m: dict, quoting: dict,
         if ext in CONVERTIBLE_EXT or ext in {".txt", ".md", ".csv"}:
             md, err = file_to_markdown(f)
             md = ANY_IMG_RE.sub("", md)
-            out += [md.strip() if not err else f"(conversion failed: {err})", ""]
+            out += [_OWN_LINE_RE.sub(r"\\\g<0>", md.strip()) if not err else f"(conversion failed: {err})", ""]
             media = [
                 imgs.register(ws, reg, data, Path(n).suffix, {**src, "origin": f"{a['name']}:{n}"})
                 for n, data in office_media(f)
@@ -510,23 +514,35 @@ def _render_thread(ws: Workspace, reg: dict, tid: str, e: dict) -> tuple[str, li
 # ---------------------------------------------------------------- raw assembly
 
 _POINTER_RE = re.compile(r"^\[quoted: .*(exported separately|same text as in message).*\]$")
-_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+_FENCE_RE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})")  # ```SELECT 1``` on one line is no code block
 _META_RE = re.compile(r"^- (date|from|to|cc|subject): ?(.*)$")
+
+
+def _fence_after(line: str, fence: str) -> str:
+    """The marker of the code block that is open after a line ("" for none), given the one that was open before it."""
+    m = _FENCE_RE.match(line)
+    if not m or not fence:
+        return m[1] if m else fence
+    return "" if m[1].startswith(fence) and line.strip() == m[1] else fence
 
 
 def _conversation(thread_md: str) -> str:
     """thread.md as the raw file's `## Conversation`: one `###` entry per message, headings below it
     demoted, pointers to text that is already in the thread dropped."""
     out: list[str] = []
-    lines = thread_md.splitlines()
+    lines = thread_md.split("\n")
     i = next((k for k, ln in enumerate(lines) if ln.startswith("## Message ")), len(lines))
-    fence, prev_subject = False, ""
+    fence, prev_subject = "", ""
     while i < len(lines):
         ln = lines[i]
         i += 1
-        if _FENCE_RE.match(ln):
-            fence = not fence
-        elif not fence and ln.startswith("## Message "):
+        if _OWN_LINE_RE.match(ln):
+            if fence:  # a code block that nobody closed ends with its message; often it is only a line of ~~~~
+                out.append(fence)
+                fence = ""
+            if ln.startswith("### "):
+                out.append("#" + ln)
+                continue
             mid, meta = ln[len("## Message ") :].strip(), {}
             while i < len(lines) and (not lines[i].strip() or _META_RE.match(lines[i])) and len(meta) < 5:
                 if m := _META_RE.match(lines[i]):
@@ -543,15 +559,14 @@ def _conversation(thread_md: str) -> str:
             prev_subject = subj
             out.append("")
             continue
-        elif not fence and ln.startswith("### Attachment: "):
-            out.append("#" + ln)
-            continue
-        elif not fence and (h := re.match(r"^(#{1,6})\s", ln)):
-            ln = "#" * min(6, 4 + len(h.group(1))) + ln[len(h.group(1)) :]
-        elif not fence and _POINTER_RE.match(ln.strip()):
-            continue
+        before, fence = fence, _fence_after(ln, fence)
+        if not before and not fence:
+            if h := re.match(r"^(#{1,6})\s", ln):
+                ln = "#" * min(6, 4 + len(h.group(1))) + ln[len(h.group(1)) :]
+            elif _POINTER_RE.match(ln.strip()):
+                continue
         out.append(ln)
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    return re.sub(r"\n{3,}", "\n\n", "\n".join([*out, fence])).strip()
 
 
 def _participants(msgs: list[dict]) -> list[str]:
@@ -589,7 +604,8 @@ def assemble(ws: Workspace, force: bool = False, log=print) -> dict:
             stats["unchanged"] += int(current)
             continue
         text, pending = rendered
-        if current and not force and e.get("rendered") == short_hash(text):
+        stamp = short_hash(LAYOUT + text)
+        if current and not force and e.get("rendered") == stamp:
             stats["unchanged"] += 1
             continue
         if pending:
@@ -615,7 +631,7 @@ def assemble(ws: Workspace, force: bool = False, log=print) -> dict:
         target = ws.path(e["raw_target"])
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(dump_frontmatter(front, doc), encoding="utf-8", newline="\n")
-        e["rendered"] = short_hash(text)
+        e["rendered"] = stamp
         e.pop("summary_prefill", None)
         for name in OBSOLETE_WORK_FILES:
             ws.path(CONVERT_DIR, tid, name).unlink(missing_ok=True)

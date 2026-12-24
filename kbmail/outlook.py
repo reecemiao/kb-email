@@ -86,12 +86,18 @@ def com_dt(value) -> datetime | None:
     return naive.astimezone()
 
 
+# Outlook hands out UTF-16; half an emoji (cut in two by some mail system) can't be saved as UTF-8.
+_HALF_CHARACTER_RE = re.compile("[\ud800-\udfff]")
+
+
 def _safe(fn, default=None):
     try:
         v = fn()
-        return default if v is None else v
     except Exception:  # COM raises pywintypes.com_error for missing properties
         return default
+    if isinstance(v, str):
+        return _HALF_CHARACTER_RE.sub("\ufffd", v)
+    return default if v is None else v
 
 
 # ---------------------------------------------------------------- addresses
@@ -124,7 +130,9 @@ def recipients_of(item) -> dict[str, list[dict]]:
     if recips is None:
         return out
     for i in range(1, _safe(lambda: recips.Count, 0) + 1):
-        r = recips.Item(i)
+        r = _safe(lambda: recips.Item(i))
+        if r is None:
+            continue
         kind = kinds.get(_safe(lambda: r.Type, 1), "to")
         out[kind].append({"name": _safe(lambda: r.Name, ""), "email": recipient_smtp(r)})
     return out
@@ -137,7 +145,9 @@ def _walk(folder, include_subfolders: bool):
     yield folder
     if include_subfolders:
         for i in range(1, _safe(lambda: folder.Folders.Count, 0) + 1):
-            yield from _walk(folder.Folders.Item(i), True)
+            sub = folder.Folders.Item(i)
+            if _safe(lambda: sub.DefaultItemType, 0) == 0:  # mail; a calendar or contacts folder can't be exported
+                yield from _walk(sub, True)
 
 
 def folder_by_path(ns, path: str):
@@ -175,7 +185,7 @@ def resolve_folders(
                 continue
             if f.Name.lower() in SKIP_FOLDER_NAMES:
                 continue
-            chosen.extend(_walk(f, include_subfolders))
+            chosen.extend(_walk(f, True))  # "all" includes subfolders such as Inbox/Projects
     else:
         for name in folders:
             key = name.lower()
@@ -212,8 +222,8 @@ def _save_attachments(ws: Workspace, item, files_dir: Path, html: str, max_bytes
     atts = []
     coll = _safe(lambda: item.Attachments)
     for i in range(1, _safe(lambda: coll.Count, 0) + 1):
-        a = coll.Item(i)
-        if _safe(lambda: a.Type, 1) == OL_ATT_OLE:
+        a = _safe(lambda: coll.Item(i))
+        if a is None or _safe(lambda: a.Type, 1) == OL_ATT_OLE:
             continue
         name = _safe(lambda: a.FileName, "") or _safe(lambda: a.DisplayName, f"attachment{i}")
         size = _safe(lambda: a.Size, 0)
@@ -310,7 +320,7 @@ def export_mail(
     ws: Workspace,
     days: int | None = None,
     include_subfolders: bool | None = None,
-    all_folders: bool = False,
+    all_folders: bool | None = None,
     folders: list[str] | None = None,
     force: bool = False,
     log=print,
@@ -318,10 +328,12 @@ def export_mail(
     ns = connect()
     o = ws.config["outlook"]
     include_subfolders = o["include_subfolders"] if include_subfolders is None else include_subfolders
+    if all_folders is None:
+        all_folders = o["all_folders"] and not folders  # `--folder` beats the setting
     state = ws.load_json(EXPORT_STATE, {"folders": {}})
     index = message_index(ws)
     now = datetime.now().astimezone()
-    summary = {"exported": 0, "skipped_existing": 0, "skipped_notices": 0, "folders": {}}
+    summary = {"exported": 0, "skipped_existing": 0, "skipped_notices": 0, "failed": [], "folders": {}}
     for folder, is_sent in resolve_folders(
         ns, folders or o["folders"], include_subfolders, all_folders, o.get("extra_folders") or []
     ):
@@ -340,13 +352,23 @@ def export_mail(
         item = items.GetFirst()
         newest = parse_dt(fstate.get("last_received")) if fstate.get("last_received") else None
         n_new = n_seen = 0
+        failed_at: list[datetime] = []
         skipped_before = summary["skipped_notices"]
         while item is not None:
             rt = com_dt(_safe(lambda: item.ReceivedTime))
             if rt is not None and rt < since:
                 break
             n_seen += 1
-            mid = export_item(ws, item, folder, is_sent, index, force, summary)
+            try:
+                mid = export_item(ws, item, folder, is_sent, index, force, summary)
+            except Exception as e:  # one damaged item must not keep all other mail out of the export
+                mid = None
+                failed_at.append(rt or now)
+                subject = _safe(lambda: item.Subject, "")
+                error = f"{type(e).__name__}: {e}"
+                summary["failed"].append(f"mail '{subject}' ({rt or now:%Y-%m-%d %H:%M}) in {label}: {error}")
+                if len(failed_at) <= 10:  # a full disk makes every item fail
+                    log(f"  not exported: {summary['failed'][-1]}")
             if mid:
                 n_new += 1
             if rt and (newest is None or rt > newest):
@@ -355,6 +377,10 @@ def export_mail(
                 index.save()
                 log(f"  … {n_new} emails exported from {label}")
             item = items.GetNext()
+        if failed_at and newest:
+            # The next runs start before the item that failed, so it is tried again while a first export would
+            # still look that far back.
+            newest = max(min(newest, *failed_at), now - timedelta(days=o["days"]))
         state["folders"][fpath] = {
             "last_received": newest.isoformat() if newest else fstate.get("last_received"),
             "last_run": now_iso(),
@@ -363,12 +389,18 @@ def export_mail(
         summary["folders"][fpath] = {"new": n_new, "seen": n_seen, "since": since.isoformat()}
         n_notices = summary["skipped_notices"] - skipped_before
         summary["exported"] += n_new
-        summary["skipped_existing"] += n_seen - n_new - n_notices
+        summary["skipped_existing"] += n_seen - n_new - n_notices - len(failed_at)
         skipped = f", {n_notices} meeting response(s)/cancellation(s) without a comment skipped" if n_notices else ""
+        skipped += f", {len(failed_at)} FAILED (tried again next time)" if failed_at else ""
         log(f"Done {label}: {n_new} new email(s) / {n_seen} in window{skipped}")
     index.save()
     ws.save_json(EXPORT_STATE, state)
-    ws.record_run("export_mail", exported=summary["exported"], skipped_notices=summary["skipped_notices"])
+    ws.record_run(
+        "export_mail",
+        exported=summary["exported"],
+        skipped_notices=summary["skipped_notices"],
+        failed=len(summary["failed"]),
+    )
     return summary
 
 
@@ -401,7 +433,9 @@ def _attendees(item) -> list[dict]:
     # Recipient.MeetingResponseStatus: what each attendee answered (meetings I organize).
     responses = {1: "organizer", 2: "tentative", 3: "accepted", 4: "declined"}
     for i in range(1, _safe(lambda: recips.Count, 0) + 1):
-        r = recips.Item(i)
+        r = _safe(lambda: recips.Item(i))
+        if r is None:
+            continue
         a = {
             "name": _safe(lambda: r.Name, ""),
             "email": recipient_smtp(r),

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from kbmail.history import History
 from kbmail.labels import load_labels
 from kbmail.records import calendar_index, fmt_people, fmt_person, message_index, read_message, threads
+from kbmail.redact import redact_for_copilot
 from kbmail.textutil import BM25, compact, now_iso, parse_dt, strip_quoted
 from kbmail.workspace import OTHERS, Workspace
 
@@ -116,9 +117,9 @@ def triage(ws: Workspace, days: int | None = None, log=print) -> dict:
             "id": last["id"],
             "date": last.get("date", "")[:16],
             "from": fmt_person(last.get("from")),
-            "subject": last.get("subject", ""),
+            "subject": redact_for_copilot(ws, last.get("subject") or ""),
             "area": area,
-            "excerpt": compact(text, 220),
+            "excerpt": redact_for_copilot(ws, compact(text, 220)),
         }
         if not sent_by_me and (asks or to_me):
             item["score"] = (2 if asks else 0) + (1 if to_me else 0) + (1 if last.get("importance") == "high" else 0)
@@ -194,7 +195,9 @@ def style_samples(ws: Workspace, n: int = 40, log=print) -> str:
         text = strip_quoted(body).strip()
         if len(text) < 40:
             continue
-        lines += [f"## {r['id']} | to {fmt_people(r.get('to'), 3)} | {r.get('subject', '')}", "", text[:2500], ""]
+        subject = redact_for_copilot(ws, r.get("subject") or "")
+        lines += [f"## {r['id']} | to {fmt_people(r.get('to'), 3)} | {subject}", ""]
+        lines += [redact_for_copilot(ws, text[:2500]), ""]
         kept += 1
         if kept >= n:
             break

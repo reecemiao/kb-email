@@ -1,5 +1,7 @@
 """Corporate directory lookups against ldap3's in-memory MOCK_SYNC server."""
 
+import socket
+
 import pytest
 import yaml
 
@@ -165,7 +167,8 @@ def test_custom_schema_like_level_scope_and_id_references(ws):
     assert directory.Directory(ws.config["directory"], mock_connection(entries)).lookup("*)(mail=*")["found"] is False
 
 
-def test_connect_requires_server_and_never_prompts_when_non_interactive(ws, monkeypatch):
+def test_connect_requires_server_and_never_prompts_when_non_interactive(ws, monkeypatch, allowed_hosts):
+    allowed_hosts.write_text("mock-directory", encoding="utf-8")
     with pytest.raises(directory.DirectoryError, match="server and search_base"):
         directory.connect(ws.config["directory"])
     ws = configure(ws, use_ssl=False, auth="ntlm", user="CORP\\me")
@@ -173,3 +176,22 @@ def test_connect_requires_server_and_never_prompts_when_non_interactive(ws, monk
     monkeypatch.setattr("getpass.getpass", lambda *a: pytest.fail("must not prompt"))
     with pytest.raises(directory.DirectoryError, match="KBMAIL_DIRECTORY_PASSWORD"):
         directory.connect(ws.config["directory"], interactive=False)
+
+
+@pytest.mark.parametrize("written", ["127.0.0.1", "ldap://127.0.0.1", "127.0.0.1:{port}"])
+def test_nothing_is_sent_to_a_server_that_is_not_listed(ws, monkeypatch, allowed_hosts, written):
+    """Copilot can write these settings, and the lookup carries whatever it is asked to look up, and the login."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(0.3)
+        port = server.getsockname()[1]
+        login = {"auth": "simple", "user": "me", "use_ssl": False}
+        cfg = configure(ws, server=written.format(port=port), port=port, receive_timeout=1, **login).config["directory"]
+        monkeypatch.setenv(directory.PASSWORD_ENV, "pw")
+        with pytest.raises(directory.DirectoryError, match=r"127\.0\.0\.1 is not on your list"):
+            directory.connect(cfg)
+        with pytest.raises(TimeoutError):
+            server.accept()
+        allowed_hosts.write_text("127.0.0.1", encoding="utf-8")
+        with pytest.raises(directory.DirectoryError, match="LDAP"):  # now it does connect; nobody answers here
+            directory.connect(cfg)
+        server.accept()[0].close()

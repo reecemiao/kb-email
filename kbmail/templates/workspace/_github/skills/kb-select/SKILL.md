@@ -23,5 +23,6 @@ For selected threads:
 Write one JSON object per line to the result file named in the batch, e.g.
 `{"thread": "t…", "decision": "select", "title": "…", "reason": "…", "topics": ["…"], "messages": "all", "attachments": "all", "questions": []}`
 
-Then run `kbmail kb import` and `kbmail kb convert`, and tell the user how many threads were selected,
+Then run `kbmail kb import`. If it reports bad or missing lines, correct the result file (or write it again with
+only those threads) and import again. Run `kbmail kb convert`, and tell the user how many threads were selected,
 how many images need descriptions, and how many questions are open.

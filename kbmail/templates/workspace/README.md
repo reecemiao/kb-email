@@ -78,8 +78,8 @@ After `kbmail init . --upgrade`, `.gitattributes` keeps text LF in the working c
 
 The pre-commit hook runs `kbmail git check --staged`. It blocks commits that contain raw exports,
 tokens, `.env`, extracted images, files over 5 MB, or text that still looks like a password, API
-key or token. If it is a false positive, edit the text, or bypass once with
-`git commit --no-verify`.
+key or token. If the file is under `raw/`, run `kbmail kb convert --force`: it applies the current redaction to
+everything there. If it is a false positive, edit the text, or bypass once with `git commit --no-verify`.
 
 ### Routine
 
@@ -120,6 +120,8 @@ kbmail export --days 30             # re-export mail; labels, KB choices and ima
 kbmail kb convert                   # rebuilds work files for threads whose raw file is out of date
 kbmail status
 ```
+
+Mail that is older than the new export stays in the raw files as it is; new messages are added below it.
 
 Work from one machine at a time, and pull before you start. The state files under `state/` are
 JSON written by kbmail, so changes made in parallel on two machines conflict.

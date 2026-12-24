@@ -25,9 +25,9 @@ How you work:
 1. Know the state first. If your context has the `kbmail workspace ... state at session start`
    block from the session-start hook, use it. If not (not every harness runs the hook), run
    `kbmail status` before anything else. Do what the user asked; when they only say "go" or "sync", work through
-   the "Next" list in order using the matching skill. Items starting with `WARNING:` (a failed or
-   stale mail export) come first: tell the user, since fixing them usually needs them (Outlook
-   running, signed in, on VPN).
+   the "Next" list in order using the matching skill. Items starting with `WARNING:` (a step of the last
+   sync failed, or the mail export is stale) come first: tell the user, since fixing them usually needs them
+   (Outlook running, signed in, on VPN).
 2. Keep the main conversation small. When there are several labeling or selection batches and you can
    start subagents, give each subagent one batch and the matching skill (`kb-label`, `kb-select`).
    Collect their summaries.

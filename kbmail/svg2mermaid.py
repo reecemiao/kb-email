@@ -747,21 +747,35 @@ def _safe_fromstring(text: str | bytes):
     return ET.fromstring(text)
 
 
+_XML_ENCODING_RE = re.compile(rb"\s*<\?xml[^>]*?\bencoding\s*=\s*[\"']([\w.:-]+)[\"']")
+
+
 def load_svg(data: bytes):
     if data[:2] == b"\x1f\x8b":
         data = gzip.decompress(data)
+    if m := _XML_ENCODING_RE.match(data[:200]):  # the XML parser itself can't read GB2312, GBK, Big5 or Shift_JIS
+        name = m.group(1).decode("ascii").lower()
+        try:
+            return _safe_fromstring(data.decode({"gb2312": "gb18030", "gbk": "gb18030"}.get(name, name)))
+        except (LookupError, UnicodeDecodeError):
+            pass  # an unknown or wrong declaration: the parser reports it
     return _safe_fromstring(data)
 
 
 def convert(data: bytes, name: str = "image.svg") -> SvgResult:
+    """Never raises: SVGs come out of mail, and one that is damaged must not stop the conversion of everything else."""
     try:
-        root = load_svg(data)
-    except (ET.ParseError, OSError, EOFError) as e:
+        return _convert(data, name)
+    except Exception as e:  # not XML, damaged .svgz, unknown encoding, absurd nesting or coordinates
         return SvgResult(
             kind="invalid",
             reasons=[f"cannot parse SVG: {e}"],
             digest=f"# SVG digest: {name}\n\nCould not parse the file: {e}\n",
         )
+
+
+def _convert(data: bytes, name: str) -> SvgResult:
+    root = load_svg(data)
     models = _drawio_models(root)
     g = extract_geometry(root)
     if models:

@@ -27,7 +27,7 @@ from kbmail.textutil import normalize_subject, parse_dt, short_hash
 from kbmail.workspace import Workspace
 
 STATE = "state/history.json"
-_VERSION = 2  # 2: fingerprints of the text without signatures and disclaimers
+_VERSION = 3  # 2: text without signatures and disclaimers; 3: cleanup keeps text around a footer
 
 # ---------------------------------------------------------------- parsing
 

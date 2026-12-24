@@ -13,7 +13,7 @@
 # Every key is optional; the values below are the defaults for a standard Active Directory.
 
 enabled: false                 # true: `kbmail sync` refreshes the directory cache (non-interactive)
-server: ldap.example.com
+server: ldap.example.com       # must also be in ~/.kbmail/allowed_hosts.txt (%USERPROFILE%\.kbmail\allowed_hosts.txt)
 port: 636                      # LDAPS; 3269 = AD global catalog over SSL
 use_ssl: true
 validate_cert: true

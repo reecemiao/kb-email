@@ -18,6 +18,7 @@ import json
 import math
 import re
 from datetime import datetime
+from itertools import count
 from pathlib import Path
 
 from kbmail.convert import file_to_markdown
@@ -25,6 +26,7 @@ from kbmail.convert import session as convert_session
 from kbmail.redact import redact
 from kbmail.textutil import (
     BM25,
+    FRONTMATTER_RE,
     dump_frontmatter,
     now_iso,
     parse_dt,
@@ -52,6 +54,37 @@ LINK_RE = re.compile(r"\[\[((?:[^\]|#\\]|\\(?!\|))+)(?:#[^\]|]*?)?(?:\\?\|[^\]]*
 # ---------------------------------------------------------------- raw drop-zone import
 
 
+IMPORTED = "raw/inbox/_imported"  # originals that are done
+
+
+def _free_path(path: Path) -> Path:
+    """`path`, or the same name with today's date (and a number) when it is taken."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    dated = (f"{path.stem}-{today}{'' if n == 1 else f'-{n}'}{path.suffix}" for n in count(1))
+    return path if not path.exists() else next(p for p in map(path.with_name, dated) if not p.exists())
+
+
+def _doc_path(ws: Workspace, source: str, text: str) -> tuple[Path, bool]:
+    """The raw/docs file for a document, and whether that file has exactly this text already.
+
+    A new version of a document replaces the previous one, so the wiki gets a diff. Another document with the same
+    name (next week's `Weekly sync.vtt`) gets a file of its own: when in doubt, both are kept."""
+    docs, stem = ws.path("raw/docs"), slugify(Path(source).stem, 80)
+    new = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    best, score = None, 0.8  # share of lines two versions of a document have in common at least
+    for p in sorted(docs.glob(f"{stem}*.md")):
+        meta, body = parse_frontmatter(p.read_text(encoding="utf-8", errors="replace"))
+        if meta.get("source_file") != source:
+            continue
+        old = [ln.strip() for ln in body.splitlines() if ln.strip()]
+        if old == new:
+            return p, True
+        ratio = difflib.SequenceMatcher(None, old, new, autojunk=False).quick_ratio()
+        if ratio >= score:
+            best, score = p, ratio
+    return best or _free_path(docs / f"{stem}.md"), False
+
+
 def raw_import(ws: Workspace, log=print) -> int:
     """Convert anything dropped in raw/inbox/ (pdf, docx, pptx, xlsx, html, ...) into raw/docs/*.md."""
     with convert_session(ws, log):
@@ -59,30 +92,39 @@ def raw_import(ws: Workspace, log=print) -> int:
 
 
 def _raw_import(ws: Workspace, log) -> int:
-    inbox = ws.path("raw/inbox")
+    inbox, done = ws.path("raw/inbox"), ws.path(IMPORTED)
     n = 0
     for f in sorted(inbox.rglob("*")) if inbox.exists() else []:
-        if not f.is_file() or f.name.startswith("."):
+        if not f.is_file() or f.name.startswith((".", "~$")) or done in f.parents:
             continue
-        out = ws.path("raw/docs", slugify(f.stem, 80) + ".md")
-        if f.suffix.lower() in RAW_TEXT:
-            text, err = f.read_text(encoding="utf-8", errors="replace"), None
-        else:
-            text, err = file_to_markdown(f)
+        try:
+            if f.suffix.lower() in RAW_TEXT:
+                text, err = f.read_text(encoding="utf-8", errors="replace"), None
+            else:
+                text, err = file_to_markdown(f)
+        except OSError as e:
+            text, err = "", e.strerror
         if err or not text.strip():
             log(f"  {f.name}: conversion failed ({err or 'empty'}) - left in raw/inbox")
             continue
         if ws.cfg("privacy.redact", True):
             text, _ = redact(text, ws.cfg("privacy.extra_patterns", []))
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(
-            dump_frontmatter({"source_file": f.name, "imported": now_iso()}, text), encoding="utf-8", newline="\n"
-        )
-        done = ws.path("raw/inbox/_imported")
+        out, known = _doc_path(ws, f.name, text)
+        if known:
+            log(f"  {f.name}: already imported as {ws.rel(out)}")
+        else:
+            replaced = " (a new version: the wiki queue shows what changed)" if out.exists() else ""
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(
+                dump_frontmatter({"source_file": f.name, "imported": now_iso()}, text), encoding="utf-8", newline="\n"
+            )
+            n += 1
+            log(f"  {f.name} -> {ws.rel(out)}{replaced}")
         done.mkdir(exist_ok=True)
-        f.replace(done / f.name)
-        n += 1
-        log(f"  {f.name} -> {ws.rel(out)}")
+        try:
+            f.replace(_free_path(done / f.name))
+        except OSError as e:  # still open in Word or a viewer: the next run knows the text and only moves the file
+            log(f"  {f.name}: can't be moved out of raw/inbox yet ({e.strerror})")
     log(f"Imported {n} file(s) from raw/inbox.")
     return n
 
@@ -121,6 +163,40 @@ def compute_queue(ws: Workspace) -> dict[str, list[str]]:
             changed.append(rel)
     deleted = [rel for rel in man if rel not in files]
     return {"new": new, "changed": changed, "deleted": deleted}
+
+
+def _redact_file(ws: Workspace, p: Path) -> bool:
+    """Redact the text of a file in place, not its front matter (a replaced value could break the YAML)."""
+    try:
+        text = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return False
+    head = FRONTMATTER_RE.match(text)
+    start = head.end() if head else 0
+    body, n = redact(text[start:], ws.cfg("privacy.extra_patterns", []))
+    if n:
+        p.write_text(text[:start] + body, encoding="utf-8", newline="\n")
+    return bool(n)
+
+
+def redact_sources(ws: Workspace, log=print) -> int:
+    """Apply the current redaction to everything already in raw/ and to the snapshots of it: documents, web pages and
+    threads that are not converted again (`kbmail kb convert --force`). A file that differs from what the wiki has
+    ingested only by a redaction is not queued again."""
+    man = ws.load_json(MANIFEST, {})
+    n = 0
+    for rel, f in _raw_files(ws).items():
+        n += _redact_file(ws, f)
+        snap = _snap(ws, rel)
+        if rel in man and snap.exists():
+            _redact_file(ws, snap)
+            now = _content_hash(f.read_bytes())
+            if _content_hash(snap.read_bytes()) == now:
+                man[rel]["sha256"] = now
+    ws.save_json(MANIFEST, man)
+    if n:
+        log(f"Redacted {n} more file(s) in raw/ with the current patterns.")
+    return n
 
 
 def _citing_pages(ws: Workspace, rel: str) -> list[str]:

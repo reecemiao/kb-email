@@ -6,9 +6,9 @@ Bring the workspace up to date, working only on deltas.
 
 1. Run `kbmail sync` (add `--skip-export` if the user already exported or is not on Windows). It
    exports new mail, prepares all queues and prints `kbmail status`.
-   - Exit code `1`, or a "Next" item starting with `WARNING:`: an export step failed (Outlook closed,
-     Teams sign-in expired, VPN down) or no mail was exported for days. Tell the user what failed and
-     what to fix first; the queues below still hold what was exported before, so you can go on.
+   - Exit code `1`, or a "Next" item starting with `WARNING:`: a step failed (Outlook closed, VPN down, a mail or
+     file kbmail can't read) or no mail was exported for days. Tell the user what failed and what to fix
+     first; the other steps ran and the queues below hold what they found, so you can go on.
    - Exit code `3`: another kbmail command (usually the scheduled sync) is running. Wait for it and
      run `kbmail sync` again; don't run kbmail commands in parallel.
 2. Work through the "Next" list from the status output, in order, using the matching skill:
@@ -18,7 +18,8 @@ Bring the workspace up to date, working only on deltas.
    - area calibration due → `/kb-calibrate` (it builds on `config/areas_journal.md`)
    - KB selection → `/kb-select`, `kbmail kb import`, `kbmail kb convert`
    - images/SVG → `/kb-svg`, `/kb-images` or ask the user
-   - questions → remind the user about `review/questions.yaml`, then `kbmail questions ingest`
+   - questions → remind the user about `review/questions.yaml`, then `kbmail questions ingest` (when it names a
+     host it may not contact, tell the user; only they decide about that list)
    - wiki queue → `kbmail wiki queue`, `/kb-wiki-ingest`
 3. If the last `wiki_lint` in `state/runs.json` is older than 7 days, run `/kb-wiki-lint`.
 4. If `people_build` changed people (see `work/people/PEOPLE_DIGEST.md`, column `changed`), run `/kb-people`.

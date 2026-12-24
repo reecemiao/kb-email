@@ -1,9 +1,16 @@
 """Exercise the pywin32 exporter against a minimal fake of the Outlook object model."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import yaml
 
 from kbmail import outlook
+from kbmail.cli import main
+from kbmail.labels import load_labels, save_labels, set_label
 from kbmail.records import calendar_index, message_index, read_message
+from kbmail.status import collect
+from kbmail.workspace import Workspace
 from tests.conftest import CORP_ZOOM_BLOCK
 
 quiet = lambda *a, **k: None
@@ -354,3 +361,97 @@ def test_cancellations_without_a_note_are_skipped_and_join_info_is_not_exported(
     batch = ws.path("work/labeling/batch_001.md").read_text(encoding="utf-8")
     assert "Catchup on status" not in batch and "Design review" in batch and "Frame update" in batch
     assert "zoom" not in batch.lower() and "424242" not in batch
+
+
+def _all_folders_ns():
+    """Inbox (with a Projects subfolder and a calendar in it), Sent Items, Archive and Deleted Items."""
+    ns = _fake_ns()
+    inbox, sent = ns.f[6], ns.f[5]
+    mail = ("Ken", "ken@x.com"), [("Taro", "taro@contoso.com")]
+    archive = Folder(
+        "Archive", Items([Mail("Archived", _now() - timedelta(hours=3), *mail, "a", "<ar@x>", conv="conv2")])
+    )
+    deleted = Folder("Deleted Items", Items([Mail("Trash", _now() - timedelta(hours=3), *mail, "t", "<tr@x>")]))
+    private = Folder("Private calendar", Items([Mail("Not mail", _now() - timedelta(hours=3), *mail, "c", "<pc@x>")]))
+    private.DefaultItemType = 1
+    inbox.Folders._items.append(private)
+    inbox.Parent = SimpleNamespace(Folders=Coll([inbox, sent, archive, deleted]))
+    return ns
+
+
+def _configure(ws, **sections):
+    p = ws.path("kbmail.yaml")
+    p.write_text(yaml.safe_dump(yaml.safe_load(p.read_text(encoding="utf-8")) | sections), encoding="utf-8")
+    return Workspace(ws.root)
+
+
+def test_sync_follows_the_settings_of_the_single_commands(ws, monkeypatch):
+    monkeypatch.setattr(outlook, "connect", _all_folders_ns)
+    ws = _configure(
+        ws, outlook={"all_folders": True}, labeling={"limit": 3, "batch_size": 2}, kb={"select_batch_threads": 1}
+    )
+    assert main(["-w", str(ws.root), "sync"]) == 0
+    subjects = {r["subject"] for r in message_index(ws).all()}
+    assert subjects == {"Plan", "RE: Plan", "In sub", "Archived"}  # with subfolders, without Deleted Items
+    batches = ws.load_json("state/label_batches.json")["open"].values()
+    assert sorted(len(b["ids"]) for b in batches) == [1, 2]  # 3 of the 4 messages, 2 per batch
+
+    labels = load_labels(ws)
+    for rec in message_index(ws).all():
+        set_label(labels, rec["id"], ["infra"], "confirmed", "user", 1.0, "test")
+    save_labels(ws, labels)
+    assert main(["-w", str(ws.root), "sync", "--no-export"]) == 0
+    threads = {r["thread_id"] for r in message_index(ws).all()}
+    assert len(ws.load_json("state/kb_select_batches.json")["open"]) == len(threads) > 1
+
+
+def test_folder_on_the_command_line_beats_all_folders(ws, monkeypatch):
+    monkeypatch.setattr(outlook, "connect", _all_folders_ns)
+    ws = _configure(ws, outlook={"all_folders": True})
+    assert main(["-w", str(ws.root), "export", "--folder", "sent", "--no-calendar"]) == 0
+    assert {r["subject"] for r in message_index(ws).all()} == {"RE: Plan"}
+
+
+def _one_folder_ns(*mails):
+    empty = Folder("Sent Items", Items([]))
+    return NS(Folder("Inbox", Items(list(mails))), empty, Folder("Calendar", Items([])))
+
+
+def _mail(subject, **age):
+    who = ("Dan", "dan@contoso.com"), [("Taro", "taro@contoso.com")]
+    return Mail(subject, _now() - timedelta(**age), *who, "text", f"<{subject}@x>")
+
+
+def test_half_an_emoji_does_not_stop_the_export(ws, monkeypatch):
+    broken = _mail("cut off \ud83d", hours=2)
+    broken.Body = "see you \ud83d"
+    monkeypatch.setattr(outlook, "connect", lambda: _one_folder_ns(_mail("a", hours=1), broken, _mail("b", hours=3)))
+    s = outlook.export_mail(ws, log=quiet)
+    assert s["exported"] == 3 and s["failed"] == []
+    rec = next(r for r in message_index(ws).all() if r["subject"].startswith("cut off"))
+    assert read_message(ws, rec)[1].strip() == "see you \ufffd"
+
+
+def test_a_mail_that_cannot_be_exported_is_reported_and_tried_again(ws, monkeypatch, capsys):
+    write = outlook.write_message
+
+    def refuses(ws, meta, body):
+        if meta["subject"].startswith("damaged"):
+            raise ValueError("cannot be saved")
+        return write(ws, meta, body)
+
+    bad = "damaged, password: hunter2secret"
+    ns = _one_folder_ns(_mail("new", hours=1), _mail(bad, days=3), _mail("old", days=5))
+    monkeypatch.setattr(outlook, "connect", lambda: ns)
+    monkeypatch.setattr(outlook, "write_message", refuses)
+    subjects = lambda: sorted(r["subject"] for r in message_index(ws).all())
+    for _ in range(2):
+        assert main(["-w", str(ws.root), "sync"]) == 1
+        assert subjects() == ["new", "old"]
+    assert "damaged" in capsys.readouterr().err
+    warning = collect(Workspace(ws.root))["next"][0]
+    assert "damaged" in warning and "hunter2secret" not in ws.path("state/runs.json").read_text(encoding="utf-8")
+
+    monkeypatch.setattr(outlook, "write_message", write)
+    assert main(["-w", str(ws.root), "sync"]) == 0  # three days old, but the window still reaches back to it
+    assert subjects() == [bad, "new", "old"]

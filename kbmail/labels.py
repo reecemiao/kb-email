@@ -16,16 +16,16 @@ from __future__ import annotations
 import csv
 import json
 import os
-import shutil
 import subprocess
 import sys
 from itertools import batched
 
+from kbmail import batches
 from kbmail.history import History
 from kbmail.lock import workspace_lock
 from kbmail.noise import render_clean
 from kbmail.records import fmt_people, fmt_person, message_index, read_message, threads
-from kbmail.redact import redact
+from kbmail.redact import redact_for_copilot
 from kbmail.textutil import compact, now_iso
 from kbmail.workspace import OTHERS, Workspace
 
@@ -183,10 +183,13 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
         )
         return []
     batch_size = batch_size or ws.cfg("labeling.batch_size", 40)
+    limit = ws.cfg("labeling.limit") if limit is None else limit
     preview = ws.cfg("labeling.preview_chars", 700)
     labels = load_labels(ws)
     release_retired(ws, labels, log)
-    state = ws.load_json(BATCHES, {"next": 1, "open": {}})
+    state = batches.load(ws, BATCHES)
+    if n := batches.recycle(ws, BATCHES, state):
+        log(f"{n} labeling batch(es) without a complete answer: their unlabeled messages are queued again.")
     in_open = {mid for b in state["open"].values() for mid in b["ids"]}
     pending = [r for r in message_index(ws).all() if r["id"] not in labels and r["id"] not in in_open]
     if ws.cfg("outlook.skip_meeting_responses", True) and (n := mark_empty_notices(ws, labels, pending)):
@@ -241,11 +244,11 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
                 f"- from: {fmt_person(rec.get('from'))}",
                 f"- to: {fmt_people(rec.get('to'), 5)}"
                 + (f" | cc: {fmt_people(rec.get('cc'), 4)}" if rec.get("cc") else ""),
-                f"- subject: {rec.get('subject', '')}",
+                f"- subject: {redact_for_copilot(ws, rec.get('subject') or '')}",
             ]
             if atts:
                 lines.append(f"- attachments: {atts}")
-            text, _ = redact(compact(render_clean(ws, hist, rec, body, labels=labels), preview))
+            text = redact_for_copilot(ws, compact(render_clean(ws, hist, rec, body, labels=labels), preview))
             lines += ["", "> " + text.replace("\n", "\n> "), ""]
         p = ws.path(WORKDIR, f"{name}.md")
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -266,18 +269,33 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
     return written
 
 
+def _confidence(value) -> float | None:
+    """Copilot's confidence as a number from 0 to 1, or None when it wrote something else ("high")."""
+    try:
+        c = float(value)
+    except (TypeError, ValueError):
+        return None
+    return c if 0 <= c <= 1 else None
+
+
 def import_results(ws: Workspace, log=print) -> dict:
+    """Import Copilot's answers. Labels are saved batch by batch, before the batch closes, so that one bad file
+    can't take another batch's labels with it."""
     labels = load_labels(ws)
-    state = ws.load_json(BATCHES, {"next": 1, "open": {}})
-    done_dir = ws.path(WORKDIR, "done")
+    state = batches.load(ws, BATCHES)
     summary = {"imported": 0, "missing": 0, "errors": 0, "batches": 0}
     for name, b in list(state["open"].items()):
         rp = ws.path(b["result"])
         if not rp.exists():
             continue
         wanted = set(b["ids"])
-        got = set()
-        for n, line in enumerate(rp.read_text(encoding="utf-8").splitlines(), 1):
+        try:
+            lines = batches.read_answer(rp).splitlines()
+        except (OSError, ValueError) as e:
+            lines = []
+            summary["errors"] += 1
+            log(f"  {name}: {e}")
+        for n, line in enumerate(lines, 1):
             line = line.strip().rstrip(",")
             if not line or line.startswith(("```", "//", "#")):
                 continue
@@ -298,25 +316,32 @@ def import_results(ws: Workspace, log=print) -> dict:
             cur = labels.get(mid)
             if cur and cur.get("status") == "confirmed":
                 continue  # never overwrite the user's decision
-            set_label(labels, mid, areas, "proposed", COPILOT, obj.get("confidence"), obj.get("reason", ""))
-            got.add(mid)
+            new = {
+                "labels": areas,
+                "confidence": _confidence(obj.get("confidence")),
+                "reason": str(obj.get("reason") or ""),
+            }
+            if cur and cur.get("source") == COPILOT and all(cur.get(k) == v for k, v in new.items()):
+                continue  # imported before; the file came back because of other lines
+            set_label(labels, mid, areas, "proposed", COPILOT, new["confidence"], new["reason"])
             summary["imported"] += 1
-        missing = wanted - got - {m for m in wanted if labels.get(m, {}).get("status") == "confirmed"}
-        summary["missing"] += len(missing)
-        if missing:
-            log(f"  {name}: {len(missing)} message(s) had no valid result; they return to the queue.")
-        done_dir.mkdir(parents=True, exist_ok=True)
-        for f in (ws.path(b["file"]), rp):
-            if f.exists():
-                shutil.move(str(f), done_dir / f.name)
-        del state["open"][name]
+        save_labels(ws, labels)
+        if missing := [m for m in b["ids"] if m not in labels]:
+            summary["missing"] += len(missing)
+            log(
+                f"  {name}: no valid line for {len(missing)} message(s): {', '.join(missing[:10])}"
+                f"{' ...' if len(missing) > 10 else ''}. Correct {b['result']} (or write it again with only these) "
+                "and import again. If nobody does, the next `kbmail label prepare` queues them again."
+            )
+            batches.reject(ws, BATCHES, state, name)
+            continue
+        batches.close(ws, BATCHES, state, name)
         summary["batches"] += 1
-    save_labels(ws, labels)
-    ws.save_json(BATCHES, state)
     ws.record_run("label_import", **summary)
     log(
-        f"Imported {summary['imported']} label(s) from {summary['batches']} batch(es); "
-        f"{summary['errors']} bad line(s). Next: `kbmail review`."
+        f"Imported {summary['imported']} label(s), {summary['batches']} batch(es) complete; "
+        f"{summary['errors']} bad line(s), {summary['missing']} message(s) without a label. Next: "
+        + ("correct the lines above and import again." if summary["missing"] else "`kbmail review`.")
     )
     return summary
 
@@ -343,7 +368,8 @@ def review_queue(
     statuses = {"proposed": {"proposed"}, "auto": {"auto"}, "all": {"proposed", "auto"}}[source]
     ids = [m for m, v in labels.items() if v.get("status") in statuses and (not area or area in v["labels"])]
     if order == "confidence":
-        ids.sort(key=lambda m: (labels[m].get("confidence") is None, labels[m].get("confidence") or 0))
+        conf = {m: _confidence(labels[m].get("confidence")) for m in ids}
+        ids.sort(key=lambda m: (conf[m] is None, conf[m] or 0))
     return ids
 
 
@@ -363,11 +389,11 @@ def interactive_review(
     changed: set[str] = set()
     if accept_above is not None:
         for mid in list(ids):
-            c = labels[mid].get("confidence")
+            c = _confidence(labels[mid].get("confidence"))
             if c is not None and c >= accept_above:
                 lab = labels[mid]
                 set_label(
-                    labels, mid, lab["labels"], "confirmed", "user", c, lab.get("reason", "") + " (bulk-accepted)"
+                    labels, mid, lab["labels"], "confirmed", "user", c, (lab.get("reason") or "") + " (bulk-accepted)"
                 )
                 stats["confirmed"] += 1
                 changed.add(mid)

@@ -9,8 +9,8 @@ Run commands from the workspace folder (or set `KBMAIL_WORKSPACE`). Every option
 falls back to a setting (`kbmail config show` lists them with their `KBMAIL_*` names). Add `-h` to
 any command for details.
 
-Exit codes: `0` ok, `1` the step failed (for `sync`: an export failed; the rest still ran, and
-`kbmail status` shows the warning), `2` no workspace or a bad setting, `3` another kbmail command
+Exit codes: `0` ok, `1` the step failed or is incomplete (for `sync`: at least one step; the others still ran, and
+`kbmail status` shows the warning), `2` no workspace, a bad setting or a network path whose server the user hasn't allowed, `3` another kbmail command
 (often the scheduled `kbmail sync`) held the workspace for 10 minutes: tell the user and retry later.
 Exception: for `kbmail svg2mermaid`, `3` means "too complex" (it never waits for other commands).
 Commands that change state wait for each other, so never run two kbmail commands in parallel.
@@ -54,7 +54,7 @@ Commands that change state wait for each other, so never run two kbmail commands
 | `kbmail calibrate prepare` | write `work/areas/CALIBRATE.md`: corrections, keyword evidence, candidate keywords (`/kb-calibrate`) |
 | `kbmail calibrate import [--note "..."] [--requeue]` | apply `work/areas/calibrate.result.jsonl` to `kbmail.yaml` `areas` (snapshot in `state/areas_history/`, entry in `config/areas_journal.md`); `--requeue` relabels unreviewed proposals |
 | `kbmail label prepare [--batch-size N] [--limit N]` | label replies like their confirmed thread, then write `work/labeling/batch_NNN.md` for the rest |
-| `kbmail label import` | validate and import `*.result.jsonl` |
+| `kbmail label import` | validate and import `*.result.jsonl`; a batch stays open until every message has a valid line |
 | `kbmail label counts` | label counts by status |
 | `kbmail review [--source proposed\|auto\|all] [--area A] [--order confidence\|date] [--accept-above X]` | interactive label confirmation (the user runs this) |
 | `kbmail review export-csv` / `import-csv` | review in Excel via `review/labels_review.csv` |
@@ -64,8 +64,8 @@ Commands that change state wait for each other, so never run two kbmail commands
 | command | what it does |
 |---|---|
 | `kbmail kb prepare [--batch-threads N]` | write `work/kb_select/batch_NNN.md` for threads needing assessment |
-| `kbmail kb import` | import selection results (questions go to `review/questions.yaml`) |
-| `kbmail kb convert [--force]` | markitdown conversion + images + boilerplate cleanup + redaction into `work/convert/` |
+| `kbmail kb import` | import selection results (questions go to `review/questions.yaml`); a batch stays open until every thread has a valid line |
+| `kbmail kb convert [--force]` | markitdown conversion + images + boilerplate cleanup + redaction into `work/convert/`; `--force` applies changed cleanup or privacy settings to everything already in `raw/` |
 | `kbmail kb assemble [--force]` | build `raw/` files from the converted mail (run by `kb convert` and `images import`); `--force` rebuilds all |
 | `kbmail kb status` | counts |
 | `kbmail images status\|review\|describe\|import` | image descriptions workflow (`review/images/`) |
@@ -73,8 +73,8 @@ Commands that change state wait for each other, so never run two kbmail commands
 | `kbmail svg2mermaid <file.svg> [-o out] [--digest]` | convert one SVG/.svgz; exit 0 = Mermaid, 3 = too complex (prints the digest) |
 | `kbmail questions list [--all]` | open questions |
 | `kbmail questions add "<question>" --context "<where>" --step <skill>` | record something you could not understand |
-| `kbmail questions answer` / `kbmail questions ingest [--no-fetch]` | user answers / turn answers into `raw/notes/` (+ fetch links into `raw/web/`) |
-| `kbmail raw import` | convert files dropped in `raw/inbox/` into `raw/docs/*.md` |
+| `kbmail questions answer` / `kbmail questions ingest [--no-fetch]` | user answers / turn answers into `raw/notes/` (+ fetch links into `raw/web/`, only from hosts in the user's `~/.kbmail/allowed_hosts.txt`) |
+| `kbmail raw import` | convert files dropped in `raw/inbox/` into `raw/docs/*.md`; a new version of a document replaces it, another document with the same name gets its own file |
 
 ## Wiki
 
@@ -92,7 +92,8 @@ Commands that change state wait for each other, so never run two kbmail commands
 | command | what it does |
 |---|---|
 | `kbmail people build` | relationship statistics → `work/people/PEOPLE_DIGEST.md` |
-| `kbmail directory init` / `test` / `lookup <email>... [--view V]` / `sync [--refresh] [--limit N]` | corporate directory (LDAP/AD, settings in `config/directory.yaml`): create settings / check the connection / print one person / cache titles, departments, managers for the people digest |
+| `kbmail people mark <email>... \| --all` | the pages of these people are up to date: clears `changed` until there is new activity |
+| `kbmail directory init` / `test` / `lookup <email>... [--view V]` / `sync [--refresh] [--limit N]` | corporate directory (LDAP/AD, settings in `config/directory.yaml`): create settings / check the connection / print one person / cache titles, departments, managers for the people digest; the server must be in the user's `~/.kbmail/allowed_hosts.txt` |
 | `kbmail triage [--days N]` | needs-reply / follow-up / meetings → `work/triage/TRIAGE.md` |
 | `kbmail style [-n N]` | my sent mail samples → `work/style/SAMPLES.md` |
 | `kbmail draft-outlook drafts/<file>.md` | save a draft into Outlook Drafts (never sends) |

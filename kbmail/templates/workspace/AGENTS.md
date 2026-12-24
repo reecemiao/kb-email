@@ -42,6 +42,8 @@ chats. Python (`kbmail` CLI) does all deterministic work; you do the reading, ju
   Never `git add -f` an ignored file, and run `kbmail git check` before committing.
 - Privacy: content is confidential. Never send it to external services or web searches. Never copy
   credentials, personal data unrelated to work, or HR/medical details into raw/ or wiki/.
+- Network: `kbmail` contacts only hosts in `~/.kbmail/allowed_hosts.txt`: for links, the directory server and network
+  paths (`\\server\share`). That list is the user's: never edit it. When a host is missing, tell the user which one.
 - Language: write knowledge in the language of the source unless the user asks otherwise; keep names
   in their original script and add romanized aliases where useful.
 - If vision is disabled (`copilot.vision: false`, see `kbmail config show copilot`) do not try to

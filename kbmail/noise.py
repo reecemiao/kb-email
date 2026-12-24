@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_right
 from functools import lru_cache
+from itertools import accumulate
 
 from kbmail.workspace import Workspace
 
@@ -106,7 +108,8 @@ _SIGNOFF_WORDS = (
 )
 _AMBIGUOUS = r"best|yours|br|kr"  # also ordinary words ("Best option"): a name only after a comma
 _PUNCT = r"[,.!\uff0c\u3002]"  # also the full-width comma and full stop
-_NAME = r"(\s*[-\u2013\u2014]?\s*[A-Z\u4e00-\u9fff][^\s,.!]{0,29}){1,3}"
+# Capitalized, although the rest ignores case: "Thanks for the update" is a sentence, not a sign-off.
+_NAME = r"(\s*[-\u2013\u2014]?\s*(?-i:[A-Z\u4e00-\u9fff])[^\s,.!]{0,29}){1,3}"
 # "Best regards," / "Thanks, Sarah" / "Cheers - Ken" / "Best, Bob": a sign-off, optionally with a short name.
 _SIGNOFF_RE = re.compile(
     rf"^(({_SIGNOFF_WORDS})\s*{_PUNCT}?({_NAME})?|({_AMBIGUOUS})\s*([,\uff0c]{_NAME}|{_PUNCT}?))$", re.I
@@ -114,27 +117,69 @@ _SIGNOFF_RE = re.compile(
 _SIGNOFF_ONLY_RE = re.compile(rf"^({_SIGNOFF_WORDS}|{_AMBIGUOUS})\s*{_PUNCT}?$", re.I)
 _SIG_DELIM_RE = re.compile(r"^--\s*$")  # RFC 3676 "-- "
 _PS_RE = re.compile(r"^(p\.?\s?s\.?|n\.?b\.?)\b", re.I)
-_DISCLAIMER_RES = [
-    re.compile(p, re.I | re.S)
+_LOWER_RUN = r"(?:\b[a-z]+\b[\s-]+){3,}[a-z]+\b"  # four ordinary words in a row: somebody wrote a sentence
+# A line that no signature has: a question, a list item, a sentence. A company name may end in a full stop.
+_PROSE_RE = re.compile(
+    rf"[?\uff1f\u3002]\s*$|^\s*(?:[-*\u2022]|\d{{1,2}}[.)])\s+\S|{_LOWER_RUN}"
+    r"|^(?:\S+\s+){2,}\S*(?<!Ltd)(?<!Inc)(?<!Corp)(?<!Co)(?<!LLC)(?<!GmbH)[.!:]\s*$"
+)
+_BANNER_RES = [
+    re.compile(p, re.I)
     for p in (
-        r"\b(this|the information (contained )?in this|the contents of this)\s+(e-?mail|message|communication|"
-        r"transmission)\b.{0,300}\b(is |are |may be |may contain |contains? )?(strictly )?(confidential|privileged|"
-        r"intended (solely |only )?for)",
-        r"\bif you (are not the intended recipient|have received this (e-?mail|message|communication)?\s*"
-        r"(in error|by mistake))",
-        r"\bplease consider the environment before printing",
-        r"\b(originated|came|comes) from outside (of )?(the |your |our )?(organi[sz]ation|company)\b",
-        r"\bdo not click (on )?links or open attachments unless\b",
-        r"\bthis (e-?mail|message) has been (scanned|checked) (for viruses|by)\b",
+        r"\bplease consider the environment before printing\b",
+        r"\b(e-?mail|mail|message|sender|communication)\b.{0,40}\b(originated|came|comes) from outside (of )?"
+        r"(the |your |our )?(organi[sz]ation|company)\b",
+        r"\bdo not click (on )?links or open attachments unless\b.*?(\bsafe\b|\bsender\b|[.!]|$)",
+        r"\bthis (e-?mail|message) has been (scanned (for|by)|checked for viruses)\b",
     )
 ]
-_JOIN_START_RE = re.compile(
-    r"^(microsoft teams (meeting|need help\?)|join (the |this |zoom |webex |microsoft teams )?meeting( now)?"
-    r"|join on your computer|click here to join the meeting|join with google meet|join zoom meeting"
-    r"|.{1,80} is inviting you to a scheduled zoom meeting|when it.s time, join|one tap mobile"
-    r"|dial by your location)\b",
+_NOT_FOR_YOU_RE = re.compile(
+    r"\bif you (are not the intended recipient|have received (this|it)( (e-?mail|message|communication))?\s*"
+    r"(in error|by mistake))",
     re.I,
 )
+_CONFIDENTIAL_RE = re.compile(
+    r"\b(this|the information (contained )?in this|the contents of this)\s+(e-?mail|message|communication|"
+    # up to 300 characters, but not across the next "this email": a banner above the mail has one too
+    r"transmission)\b((?!\bthis (e-?mail|message)\b).){0,300}\b(confidential|privileged|"
+    r"intended (solely |only )?for)\b",
+    re.I,
+)
+# People write "please treat this email as confidential: ..." themselves. A legal footer also says whom it is for
+# or what happens otherwise: two of these, at least one from the first group, which nobody uses in a normal mail.
+_LEGAL_CUES = [
+    re.compile(p, re.I)
+    for p in (
+        r"\bintended (solely |only |exclusively )?for\b",
+        r"\b(intended|named) (recipient|addressee)|\baddressee|\bnamed above\b",
+        r"\bfor the (sole |exclusive )?use of\b",
+        r"\bin error\b|\bby mistake\b",
+        r"\bprivileged\b|\blegally\b",
+        r"\bunauthori[sz]ed\b|\bprohibited\b",
+        r"\bliab(le|ility)\b|\bvirus",
+    )
+]
+_LEGAL_CUES_WEAK = [
+    re.compile(p, re.I) for p in (r"\bnotify\b", r"\b(delete|destroy)\b", r"\b(disclos|copying|distribut|disseminat)")
+]
+_FOOTER_TITLE_RE = re.compile(
+    r"\W*((confidentiality|legal|privacy|important|disclaimer|notice|caution|warning|external|e-?mail|sender)\W*){1,4}",
+    re.I,
+)
+_JOIN_START_RE = re.compile(
+    r"^(microsoft teams (meeting\b|need help\?)|(join (the |this |zoom |webex |microsoft teams )?meeting( now)?"
+    r"|join on your computer|click here to join the meeting|join with google meet|join zoom meeting"
+    r"|.{1,80} is inviting you to a scheduled zoom meeting|when it.s time, join|one tap mobile"
+    r"|dial by your location)\b)",
+    re.I,
+)
+# What follows a start phrase on its line in an invitation: links, numbers and these words. Any other word makes it
+# a sentence about a meeting ("Join the meeting on Friday: we decide the budget").
+_JOIN_TAIL_WORDS = frozenset(
+    "a app audio browser by call computer conference device help here id in link meeting mobile need now on one only "
+    "or phone reference room system tap teams the us web webex your zoom".split()
+)
+_LINK_OR_NUMBER_RE = re.compile(r"(?:https?://|tel:|mailto:|meet\.google\.com/)\S*|\+?\d[\d\s()\-,#*.]{5,}", re.I)
 # Field labels in a join block ("Host:", "Meeting ID: 123 4567 8901", "Join via"). A block may start with one
 # when a meeting link or id follows (a Zoom template that starts "Host:" / "Taro Yamada" / "Meeting ID:"), and the
 # line after a bare label is its value.
@@ -156,6 +201,25 @@ _JOINISH_RE = re.compile(
     r"|^\+?[\d\s()\-,#*.]{7,}|^or call in|^find a local",
     re.I,
 )
+# In a full sentence one of the words above is not enough ("Our teams need help with the export"): it must be about
+# joining, twice ("dial zoom@zoomcrc.com, then enter the meeting ID and passcode").
+_SENTENCE_RE = re.compile(_LOWER_RUN)
+_JOIN_CUES = [
+    re.compile(p, re.I)
+    for p in (
+        r"\bjoin",
+        r"\bzoom",
+        r"\bwebex",
+        r"\bmicrosoft teams\b",
+        r"\bmeeting (id|number|link|password)\b",
+        r"\b(pass|access )code\b",
+        r"\bdial",
+        r"\bconferenc",
+        r"\btouch panel\b",
+        r"\battendees only\b",
+        r"https?://|tel:|mailto:",
+    )
+]
 _RULE_RE = re.compile(r"^[\s\\*]*(\\?_){10,}[\s\\*]*$")  # a line of underscores (Outlook/Teams invite frame)
 _FILLER_RE = re.compile(r"^([-=:_\s]{3,}|o)?$")  # empty, a table or section separator, a lone "o" bullet
 _PIPES_BULLETS_RE = re.compile(r"[|•·▪●◦]+")  # Markdown table pipes, • · ▪ ● ◦
@@ -180,19 +244,26 @@ def _is_frame(line: str) -> bool:
 
 def _join_start(lines: list[str], i: int) -> bool:
     t = _jl(lines[i]).strip("_ ")
-    if _JOIN_START_RE.match(t):
-        return True
+    if m := _JOIN_START_RE.match(t):
+        tail = _LINK_OR_NUMBER_RE.sub(" ", t[m.end() :]).lower()
+        return all(w in _JOIN_TAIL_WORDS for w in re.findall(r"[^\W\d_]+", tail))
     if not _JOIN_LABEL_RE.match(t):
         return False
     ahead = [x for x in map(_jl, lines[i : i + 30]) if x][:6]
     return any(_MEETING_RE.search(x) for x in ahead)
 
 
+def _joinish(t: str) -> bool:
+    return bool(_JOINISH_RE.search(t)) and (
+        not _SENTENCE_RE.search(t) or sum(bool(c.search(t)) for c in _JOIN_CUES) > 1
+    )
+
+
 def _in_join_block(t: str, prev: str) -> bool:
     """Whether a line (`t`, from _jl()) belongs to a join block whose last non-empty line was `prev`."""
     return bool(
         _FILLER_RE.match(t)
-        or _JOINISH_RE.search(t)
+        or _joinish(t)
         or _JOIN_LABEL_RE.match(t)
         or (_BARE_LABEL_RE.match(prev) and len(t) <= 60)  # "Host:" / "Taro Yamada", "Passcode:" / "123456"
     )
@@ -248,13 +319,38 @@ def _paragraphs(lines: list[str]) -> list[list[str]]:
     return paras
 
 
+def _footer_spans(text: str) -> list[tuple[int, int]]:
+    """Where legal footers and external-sender banners are in a paragraph, as (start, end) offsets."""
+    spans = [m.span() for p in _BANNER_RES for m in p.finditer(text)]
+    legal = [m.start() for m in _NOT_FOR_YOU_RE.finditer(text)]
+    if m := _CONFIDENTIAL_RE.search(text):
+        strong = sum(bool(p.search(text)) for p in _LEGAL_CUES)
+        if strong and strong + sum(bool(p.search(text)) for p in _LEGAL_CUES_WEAK) > 1:
+            legal.append(m.start())
+    if legal:
+        start = min(legal)
+        cues = [m.end() for p in (*_LEGAL_CUES, *_LEGAL_CUES_WEAK) for m in p.finditer(text, start)]
+        spans.append((start, max(cues, default=start + 1)))
+    return [(s, e) for s, e in spans if e - s <= 2000]
+
+
 def _drop_disclaimers(lines: list[str], extra: tuple[re.Pattern, ...]) -> list[str]:
+    """Without legal footers and banners. Only their own lines go: mail without blank lines is one long paragraph,
+    footer included. A paragraph that matches one of the user's `extra` patterns goes as a whole."""
     out: list[str] = []
     for para in _paragraphs(lines):
-        text = " ".join(_plain(ln) for ln in para)
-        if text and len(text) <= 2000 and any(p.search(text) for p in (*_DISCLAIMER_RES, *extra)):
+        plain = [_plain(ln) for ln in para]
+        text = " ".join(plain)
+        if text and len(text) <= 2000 and any(p.search(text) for p in extra):
             continue
-        out += para
+        ends = list(accumulate(len(ln) + 1 for ln in plain))
+        drop: set[int] = set()
+        for start, end in _footer_spans(text):
+            first, last = bisect_right(ends, start), bisect_right(ends, end - 1)
+            while first and _FOOTER_TITLE_RE.fullmatch(plain[first - 1]):
+                first -= 1
+            drop.update(range(first, last + 1))
+        out += [ln for i, ln in enumerate(para) if i not in drop]
     return out
 
 
@@ -278,6 +374,8 @@ def _drop_signature(lines: list[str]) -> list[str]:
             return lines
         if len(rest) > 10 or sum(map(len, rest)) > 800 or any(len(r) > 100 or _PS_RE.match(r) for r in rest):
             return lines  # too long or too wordy for a signature: content
+        if any(_PROSE_RE.search(lines[j]) for j in content[-len(rest) :]):
+            return lines  # sentences, questions or lists: the mail goes on after "Thanks"
         return lines[: i if delim else keep]
     return lines
 

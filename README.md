@@ -149,6 +149,9 @@ kbmail git check          # what would be pushed, and any problems
 git add -A; git commit -m "Knowledge base snapshot"; git push -u origin main
 ```
 
+A workspace inside another git repository gets a repository of its own, too. `kbmail git setup` doesn't change the
+other one, and stops when that one already has files of the workspace under version control.
+
 `kbmail` writes every text file with LF line endings, and the workspace's `.gitattributes`
 (`* text=auto eol=lf`) and `.vscode/settings.json` (`files.eol`) keep them that way on Windows.
 If `git add` warns `CRLF will be replaced by LF the next time Git touches it`, the files came from an

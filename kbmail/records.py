@@ -87,8 +87,7 @@ def write_message(ws: Workspace, meta: dict, body: str) -> Path:
 
 def read_message(ws: Workspace, meta_or_path) -> tuple[dict, str]:
     path = meta_or_path["path"] if isinstance(meta_or_path, dict) else meta_or_path
-    p = ws.path(path) if not Path(path).is_absolute() else Path(path)
-    return parse_frontmatter(p.read_text(encoding="utf-8"))
+    return parse_frontmatter(ws.path(path).read_text(encoding="utf-8"))
 
 
 class JsonlIndex:

@@ -154,15 +154,35 @@ def build(ws: Workspace, log=print) -> dict:
             "override": ov["people"].get(e, {}),
         }
     _add_directory(ws, out, me)
+    # `changed` compares with what /kb-people has dealt with (`mark`), not with the last build: the digest is built
+    # several times before anybody works on it, by the scheduled sync, by /kb-sync and by /kb-people itself.
     prev = ws.load_json(STATE, {}).get("people", {})
     for e, d in out.items():
-        old = prev.get(e)
-        d["changed"] = old is None or old.get("score") != d["score"]
+        d["seen_score"] = prev.get(e, {}).get("seen_score")
+        d["changed"] = d["seen_score"] != d["score"]
     ws.save_json(STATE, {"built": now_iso(), "me": sorted(me), "people": out})
     _write_digest(ws, out, me)
     ws.record_run("people_build", people=len(out), changed=sum(d["changed"] for d in out.values()))
     log(f"People: {len(out)} contact(s), {sum(d['changed'] for d in out.values())} new/changed -> {DIGEST}")
     return out
+
+
+def mark(ws: Workspace, emails: list[str], everyone: bool = False, log=print) -> list[str]:
+    """Record that the pages of these people are up to date; new activity marks them `changed` again.
+    Returns the addresses that are not in the digest."""
+    state = ws.load_json(STATE, {})
+    people = state.get("people", {})
+    alias = _overrides(ws)["alias"]
+    wanted = list(people) if everyone else [alias.get(e.lower(), e.lower()) for e in emails]
+    known = [e for e in wanted if e in people]
+    for e in known:
+        people[e].update(seen_score=people[e]["score"], changed=False)
+    if known:
+        ws.save_json(STATE, state)
+        _write_digest(ws, people, set(state.get("me", [])))
+    unknown = [e for e in wanted if e not in people]
+    log(f"Marked {len(known)} contact(s) as done" + (f"; not in the digest: {', '.join(unknown)}" if unknown else "."))
+    return unknown
 
 
 def _add_directory(ws: Workspace, out: dict, me: set[str]) -> None:
@@ -224,7 +244,7 @@ def _write_digest(ws: Workspace, people: dict, me: set[str]) -> None:
         f"# People digest ({now_iso()})",
         "",
         f"Mailbox owner: {', '.join(sorted(me)) or 'unknown (set me.emails)'}",
-        "Use with `/kb-people`. `changed` = new or more activity since the last digest.",
+        "Use with `/kb-people`. `changed` = new or more activity since `kbmail people mark` for this person.",
         "",
         "Columns: from_them = mails they sent you; to_them / cc_them = mails you sent them as To / CC; "
         "they_cc_me = they wrote someone else and CC'd you; meetings = shared calendar events; "

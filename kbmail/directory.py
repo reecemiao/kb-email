@@ -23,6 +23,7 @@ import json
 import os
 from datetime import datetime, timedelta
 
+from kbmail import hosts
 from kbmail.textutil import now_iso, parse_dt
 from kbmail.workspace import Workspace
 
@@ -45,7 +46,9 @@ def _first(attrs: dict, names: list[str]) -> str:
 
 
 def connect(cfg: dict, password: str | None = None, interactive: bool = True):
-    """Open a read-only, bound ldap3 connection from `directory` settings (see `load_config`)."""
+    """Open a read-only, bound ldap3 connection from `directory` settings (see `load_config`).
+
+    Only to a server on the user's list of hosts (see kbmail.hosts), and to no other server from there."""
     try:
         import ssl
 
@@ -56,6 +59,8 @@ def connect(cfg: dict, password: str | None = None, interactive: bool = True):
     if not c["server"] or not c["search_base"]:
         raise DirectoryError("Set server and search_base in config/directory.yaml (see `kbmail directory init`)")
     tls = None
+    if c["ca_certs_file"]:
+        hosts.check_path(c["ca_certs_file"])
     if c["use_ssl"]:
         tls = ldap3.Tls(
             validate=ssl.CERT_REQUIRED if c["validate_cert"] else ssl.CERT_NONE,
@@ -69,7 +74,20 @@ def connect(cfg: dict, password: str | None = None, interactive: bool = True):
         connect_timeout=int(c["connect_timeout"]),
         get_info=ldap3.NONE,
     )
-    kw = {"auto_bind": True, "raise_exceptions": True, "read_only": True, "receive_timeout": int(c["receive_timeout"])}
+    # `server.host` is the name ldap3 will connect to, however the setting is written (ldaps://host:636).
+    if not hosts.is_allowed(server.host, hosts.allowed_hosts()):
+        raise DirectoryError(
+            f"{server.host} is not on your list of hosts kbmail may contact. If it is your directory server, add a "
+            f"line with its name to {hosts.hosts_file()}"
+        )
+    kw = {
+        "auto_bind": True,
+        "raise_exceptions": True,
+        "read_only": True,
+        "receive_timeout": int(c["receive_timeout"]),
+        # ldap3 would follow a referral to any server and log in there with the same password, even without TLS
+        "auto_referrals": False,
+    }
     auth = str(c["auth"]).lower()
     try:
         if auth == "kerberos":
@@ -147,6 +165,7 @@ class Directory:
         attrs |= directory_views.attributes_used(cfg.get("views") or {}, cfg.get("computed") or {})
         attrs |= set(cfg.get("attributes") or [])
         self.attributes = sorted(attrs, key=str.casefold)
+        self.referred: set[str] = set()  # other servers that have an entry this one only refers to
         self._shallow: dict[str, dict | None] = {}
 
     # ------------------------------------------------------------ raw searches
@@ -157,6 +176,8 @@ class Directory:
 
     def _search(self, base: str, flt: str, scope) -> dict | None:
         self.conn.search(search_base=base, search_filter=flt, search_scope=scope, attributes=self.attributes)
+        for uri in (self.conn.result or {}).get("referrals") or []:  # ldap://dc2.example.com:389/OU=...
+            self.referred.add(uri.split("/")[2] if "://" in uri else uri)
         if not self.conn.entries:
             return None
         e = self.conn.entries[0]
@@ -176,6 +197,15 @@ class Directory:
 
     def raw_by_dn(self, dn: str) -> dict | None:
         return self._search(dn, "(objectClass=*)", self._scope("base"))
+
+    def referral_note(self) -> str:
+        """What to tell the user when entries were on other servers, or ''."""
+        if not self.referred:
+            return ""
+        return (
+            f"Some entries are on other servers ({', '.join(sorted(self.referred))}), which kbmail does not contact. "
+            "If these are domains of one Active Directory forest, use its global catalog (port 3269)."
+        )
 
     # ------------------------------------------------------------ records
     def _fields(self, raw: dict) -> dict[str, str]:
@@ -302,6 +332,8 @@ def sync(
         f"Directory: {done['looked_up']} looked up ({done['not_found']} not found), {done['cached']} from cache; "
         f"manager chain: {' -> '.join(chain) or '-'}"
     )
+    if note := d.referral_note():
+        log(note)
     if connection is None:
         conn.unbind()
     return done

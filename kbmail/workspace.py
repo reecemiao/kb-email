@@ -139,7 +139,7 @@ CONFIG_HELP: dict[str, str] = {
     "outlook.folders": "folders to export: inbox, sent, or paths like Inbox/Projects (export --folder)",
     "outlook.include_subfolders": "also export subfolders (export --include-subfolders)",
     "outlook.extra_folders": "additional folders, e.g. archives",
-    "outlook.all_folders": "every mail folder of the default store (export --all-folders)",
+    "outlook.all_folders": "every mail folder of the default store, subfolders included (export --all-folders)",
     "outlook.calendar": "export the calendar too (export --[no-]calendar)",
     "outlook.calendar_future_days": "calendar look-ahead in days",
     "outlook.save_html": "keep HTML bodies (tables, inline images) for KB conversion",
@@ -175,7 +175,8 @@ CONFIG_HELP: dict[str, str] = {
     "it can crash on Windows where security software loads an old msvcp140.dll",
     "privacy.redact": "strip passwords/tokens/keys before raw/ and wiki/",
     "privacy.extra_patterns": "extra regexes to redact (YAML list)",
-    "questions.fetch_links": "fetch URLs found in answers into raw/web (questions ingest --[no-]fetch)",
+    "questions.fetch_links": "fetch URLs found in answers into raw/web (questions ingest --[no-]fetch); only from "
+    "hosts listed in ~/.kbmail/allowed_hosts.txt",
     "people.top_n": "contacts listed in the people digest",
     "triage.days": "look-back window for triage (triage --days)",
     "triage.follow_up_after_days": "flag my unanswered questions after N days",
@@ -193,7 +194,8 @@ CONFIG_HELP: dict[str, str] = {
     "wiki.search_raw": "include raw/ sources in wiki search (--[no-]raw)",
     "wiki.graph_depth": "neighbourhood depth for `kbmail wiki graph` (--depth)",
     "directory.enabled": "look people up in the corporate directory (LDAP/AD) during `kbmail sync`",
-    "directory.server": "directory host name, e.g. ldap.example.com (LDAPS)",
+    "directory.server": "directory host name, e.g. ldap.example.com (LDAPS); it must also be listed in "
+    "~/.kbmail/allowed_hosts.txt",
     "directory.port": "636 for LDAPS, 3269 for an AD global catalog over SSL",
     "directory.use_ssl": "connect with TLS (LDAPS)",
     "directory.validate_cert": "verify the server certificate",
@@ -338,6 +340,12 @@ def env_overrides(root: Path | None = None) -> tuple[dict, dict[str, str], list[
     return overrides, sources, warnings
 
 
+def _check_path(path: Path | str) -> None:
+    from kbmail.hosts import check_path  # imports this module
+
+    check_path(path)
+
+
 class Workspace:
     def __init__(self, root: Path | str):
         self.root = Path(root).resolve()
@@ -352,6 +360,8 @@ class Workspace:
             env = read_env().get(ENV_WORKSPACE)
             if env:
                 start = env[0]
+        if start:  # from the command line, the environment or a hook; the current folder is open already
+            _check_path(start)
         here = Path(start or Path.cwd()).resolve()
         for p in [here, *here.parents]:
             if (p / CONFIG_NAME).exists():
@@ -366,7 +376,10 @@ class Workspace:
 
     # ------------------------------------------------------------ paths
     def path(self, *parts: str) -> Path:
-        return self.root.joinpath(*parts)
+        p = self.root.joinpath(*parts)
+        if p.drive != self.root.drive:  # an absolute path, from state/ or front matter that Copilot can edit too
+            _check_path(p)
+        return p
 
     def rel(self, p: Path | str) -> str:
         p = Path(p)

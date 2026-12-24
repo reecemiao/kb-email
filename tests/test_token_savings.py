@@ -452,3 +452,58 @@ def test_eml_cancellation_without_a_note_is_not_imported(ws, tmp_path):
     meta, body = read_message(ws, rec)
     assert meta["message_class"] == "IPM.Schedule.Meeting.Canceled"
     assert "Moving to next week." in body and "zoom" not in body.lower() and "424242" not in body
+
+
+# ---------------------------------------------------------------- what the cleanup must not take
+
+LEGAL = (
+    "This e-mail is confidential and intended solely for the addressee. If you have received it in error please "
+    "notify the sender and delete it."
+)
+BANNER = (
+    "CAUTION: This email originated from outside of the organization. Do not click links or open attachments unless "
+    "you recognize the sender."
+)
+
+
+def test_text_after_a_thank_you_in_the_middle_of_a_mail_stays():
+    for text in (
+        "Hi Dan\nThanks for the update\nCan we move the cut-over to 14 March?\nThe vendor needs two weeks notice",
+        "Hi Sarah,\nThank you for confirming\nGo-live is 5 March",
+        "Approved.\nThanks Dan\nGo-live is 5 March, budget 10k EUR.",
+        "Done.\n\nThanks\n\nNext steps:\n- Ken: rollback\n- Dan: tests",
+    ):
+        assert strip_boilerplate(text) == text
+
+
+def test_sentences_about_confidential_mail_outside_companies_and_meetings_stay():
+    for text in (
+        "Hi,\n\nPlease treat this email as confidential: the merger closes on 5 March and Dan signs.\n\nKen",
+        "This message from the vendor says the price is confidential until March: 40 EUR per unit.",
+        "This email is confidential and intended only for John and Sarah: we sign on 5 March.",
+        "The request came from outside the company: Acme wants 500 units.",
+        "Join the meeting on Friday: we decide the 10k budget.",
+        "Microsoft Teams meeting recordings are deleted after 90 days from March 1.",
+    ):
+        assert strip_boilerplate(text) == text and strip_join_blocks(text) == text
+
+
+def test_footer_and_banner_go_without_the_mail_around_them():
+    """Plain-text mail often has no blank lines, so the footer is in the same paragraph as everything else."""
+    mail = "Hi Dan,\nThe price is 40 EUR per unit.\nRegards,\nKen"
+    assert strip_boilerplate(f"{mail}\n{LEGAL}") == mail
+    assert strip_boilerplate(f"{BANNER}\n{mail}\nCONFIDENTIALITY NOTICE:\n{LEGAL}") == mail
+    wrapped = (
+        "This email and any attachments are\nconfidential and may be legally privileged. If you are not the\n"
+        "intended recipient, any disclosure, copying or distribution\nis prohibited."
+    )
+    assert strip_boilerplate(f"{mail}\n{wrapped}") == mail
+
+
+def test_text_below_a_join_block_stays_even_with_words_like_teams_or_help():
+    block = (
+        "Microsoft Teams meeting\nJoin on your computer, mobile app or room device\n"
+        "Click here to join the meeting <https://teams.microsoft.com/l/meetup-join/x>\nMeeting ID: 123 456 789\n"
+    )
+    after = "Our teams need help with the export before that date.\nThe audio archive moves to room 4."
+    assert strip_join_blocks("Agenda below.\n" + block + after) == "Agenda below.\n" + after

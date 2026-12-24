@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from kbmail import areas, calibrate, images, kb, questions, wiki
-from kbmail.labels import label_counts, load_labels
+from kbmail import areas, batches, calibrate, images, kb, questions, wiki
+from kbmail.labels import BATCHES, label_counts, load_labels
 from kbmail.records import calendar_index, message_index
 from kbmail.textutil import parse_dt
 from kbmail.workspace import Workspace
+
+# Steps of `kbmail sync` that depend on something outside the workspace, and what to check when one fails.
+OUTSIDE_STEPS = {"export": "Outlook running? signed in?", "directory lookup": "VPN? password?"}
 
 
 def collect(ws: Workspace) -> dict:
@@ -16,10 +19,7 @@ def collect(ws: Workspace) -> dict:
     labels = load_labels(ws)
     lab = label_counts(ws)
     unlabeled = sum(1 for mid in index.items if mid not in labels)
-    open_label_batches = ws.load_json("state/label_batches.json", {"open": {}})["open"]
-    label_results = [n for n, b in open_label_batches.items() if ws.path(b["result"]).exists()]
-    sel_batches = ws.load_json("state/kb_select_batches.json", {"open": {}})["open"]
-    sel_results = [n for n, b in sel_batches.items() if ws.path(b["result"]).exists()]
+    lab_batches, sel_batches = batches.load(ws, BATCHES), batches.load(ws, kb.SELECT_BATCHES)
     cal = calibrate.status(ws)
     img = images.counts(ws)
     img_pending = img.get("image:pending", 0)
@@ -38,12 +38,14 @@ def collect(ws: Workspace) -> dict:
         "calendar_events": len(calendar_index(ws)),
         "labels": lab,
         "unlabeled": unlabeled,
-        "label_batches_open": len(open_label_batches),
-        "label_results_ready": label_results,
+        "label_batches_open": len(lab_batches["open"]),
+        "label_results_ready": batches.answered(ws, lab_batches),
+        "label_results_rejected": batches.rejected(ws, lab_batches),
         "calibration": cal,
         "kb": kbs,
-        "kb_select_open": len(sel_batches),
-        "kb_select_results_ready": sel_results,
+        "kb_select_open": len(sel_batches["open"]),
+        "kb_select_results_ready": batches.answered(ws, sel_batches),
+        "kb_select_results_rejected": batches.rejected(ws, sel_batches),
         "unassembled_threads": unassembled,
         "images": img,
         "images_pending": img_pending,
@@ -63,9 +65,11 @@ def warnings(ws: Workspace, s: dict) -> list[str]:
     out = []
     when = (s["last_runs"].get("sync") or "")[:16]
     for p in s.get("sync_problems") or []:
+        check = OUTSIDE_STEPS.get(p.get("step"))
         out.append(
             f"WARNING: the last `kbmail sync` ({when}) failed at {p.get('step')}: {p.get('error')}. "
-            "Fix the cause (Outlook running? signed in? VPN?) and run `kbmail sync` again."
+            + (f"Fix the cause ({check}) and run" if check else "The other steps ran. Fix the cause and run")
+            + " `kbmail sync` again."
         )
     warn_days, age = ws.cfg("sync.warn_after_days"), s.get("export_age_days")
     if warn_days and age is not None and age > warn_days and ws.cfg("sync.export"):
@@ -103,6 +107,11 @@ def next_actions(ws: Workspace, s: dict) -> list[str]:
         out.append(
             f"Import Copilot labels: `kbmail label import` ({len(s['label_results_ready'])} result file(s) ready)."
         )
+    elif s["label_results_rejected"]:
+        out.append(
+            f"Copilot: correct the result of {', '.join(s['label_results_rejected'])} in work/labeling/ "
+            "(`kbmail label import` lists what is wrong), then import again."
+        )
     elif s["label_batches_open"]:
         out.append(f"Copilot: run `/kb-label` ({s['label_batches_open']} batch(es) in work/labeling/).")
     elif s["unlabeled"]:
@@ -121,6 +130,11 @@ def next_actions(ws: Workspace, s: dict) -> list[str]:
         )
     if s["kb_select_results_ready"]:
         out.append("Import KB selection: `kbmail kb import`.")
+    elif s["kb_select_results_rejected"]:
+        out.append(
+            f"Copilot: correct the result of {', '.join(s['kb_select_results_rejected'])} in work/kb_select/ "
+            "(`kbmail kb import` lists what is wrong), then import again."
+        )
     elif s["kb_select_open"]:
         out.append(f"Copilot: run `/kb-select` ({s['kb_select_open']} batch(es) in work/kb_select/).")
     if s["svg_pending"]:

@@ -7,6 +7,7 @@ from email.utils import format_datetime, make_msgid
 import pytest
 import yaml
 
+from kbmail import hosts, outlook
 from kbmail.workspace import Workspace, init_workspace
 
 
@@ -101,7 +102,7 @@ def make_eml(
     if cc:
         m["Cc"] = ", ".join(cc)
     m["Date"] = format_datetime(date or datetime.now().astimezone())
-    m["Message-ID"] = msgid or make_msgid()
+    m["Message-ID"] = msgid or make_msgid(domain="test.example")  # without a domain it asks DNS, for seconds on Windows
     if refs:
         m["References"] = refs
         m["In-Reply-To"] = refs.split()[-1]
@@ -116,6 +117,26 @@ def make_eml(
     return m["Message-ID"]
 
 
+@pytest.fixture(autouse=True)
+def no_real_outlook(monkeypatch):
+    """Tests never open the developer's own mailbox: on Windows with classic Outlook, `kbmail sync` would export
+    it into the test workspace. A test that needs Outlook puts its own fake `connect` in place."""
+
+    def unavailable():
+        raise outlook.OutlookUnavailable("no Outlook in tests")
+
+    monkeypatch.setattr(outlook, "connect", unavailable)
+
+
+@pytest.fixture
+def allowed_hosts(tmp_path, monkeypatch):
+    """The user's list of hosts kbmail may contact (empty), in place of the real one in the home folder."""
+    p = tmp_path / "home" / "allowed_hosts.txt"
+    p.parent.mkdir()
+    monkeypatch.setattr(hosts, "hosts_file", lambda: p)
+    return p
+
+
 @pytest.fixture
 def ws(tmp_path):
     root = tmp_path / "kbws"
@@ -126,7 +147,7 @@ def ws(tmp_path):
         {"name": "payments", "description": "Payment API and billing", "keywords": ["payment", "billing"]},
         {"name": "infra", "description": "Servers, network, cloud", "keywords": ["server", "network"]},
     ]
-    (root / "kbmail.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+    (root / "kbmail.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8", newline="\n")
     return Workspace(root)
 
 

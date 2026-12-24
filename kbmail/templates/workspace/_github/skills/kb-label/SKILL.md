@@ -21,7 +21,8 @@ For each batch:
 3. Write `work/labeling/batch_NNN.result.jsonl`, one line per message, exactly:
    `{"id": "<id>", "labels": ["<area>"], "confidence": 0.8, "reason": "..."}`
    Include every message id from the batch. No code fences, no array brackets.
-4. Continue with the next batch. After all batches, run `kbmail label import` and fix any reported lines
-   (rewrite the result file and import again).
+4. Continue with the next batch. After all batches, run `kbmail label import`. A batch is complete when every
+   message in it has a valid line. If the import reports bad or missing lines, correct the result file (or write
+   it again with only those messages) and import again.
 
 Finish by telling the user how many were labeled per area and to run `kbmail review`.

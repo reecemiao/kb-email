@@ -7,7 +7,8 @@
    labeling, area calibration, selection, wiki compilation, drafting.
 2. **File contracts between them.** Every Copilot step reads a generated Markdown work file and writes
    a result in a fixed format (JSON Lines, YAML, or Markdown with required front matter). kbmail
-   validates and imports it. Bad lines are reported and the items go back to the queue. Nothing
+   validates and imports it. Bad lines are reported, and a labeling or selection batch stays open until every
+   item has a valid one. What nobody corrects goes back to the queue with the next `prepare`. Nothing
    depends on a particular LLM API, so the same contracts work with Copilot Chat, Copilot CLI, or any
    other agent.
 3. **Deltas everywhere.** Each stage keeps its own state, so a rerun only touches new or changed items.
@@ -109,8 +110,10 @@ README.md                   workspace guide, incl. version control (what is trac
 * Calendar uses `IncludeRecurrences` + `Restrict` (required for recurring series), with a DASL fallback
   and a Python range check. Teams / Zoom / Webex join blocks are removed from agendas (see below).
 * Defaults: Inbox + Sent Items, no subfolders. `--include-subfolders`, `--all-folders` (every mail
-  folder in the default store except Deleted/Junk/Outbox/Drafts/Sync Issues), `--folder` (repeatable;
+  folder in the default store with its subfolders, except Deleted/Junk/Outbox/Drafts/Sync Issues), `--folder` (repeatable;
   `inbox`, `sent`, `Inbox/Sub/Folder`, or `\\Store Name\Folder`), `outlook.extra_folders` for archives.
+* An item that can't be exported is reported and left out. The folder's watermark stays before it, so the next
+  runs try it again, for up to `outlook.days`.
 * Meeting responses (`IPM.Schedule.Meeting.Resp.*`, "X forwarded your meeting", subjects such as
   `Accepted:` or `已接受:` / `已拒绝:` / `暂定:`; in `.eml` files a
   `text/calendar` part with `METHOD:REPLY`) and cancellations (`IPM.Schedule.Meeting.Canceled`,
@@ -171,8 +174,9 @@ unreviewed Copilot proposals back to the queue. Thread labels never count, being
 batches, `kbmail review`, and the converted thread (so into `raw/`). It removes:
 - the signature block after a closing ("Best regards,", "Thanks, Sarah", an RFC 3676 `-- ` line),
   keeping the closing and the name;
-- paragraphs that are legal disclaimers, "this email originated from outside the organization"
-  banners, "consider the environment before printing", and anything matching `cleanup.extra_patterns`;
+- the lines of legal disclaimers, "this email originated from outside the organization" banners and "consider the
+  environment before printing" (plain-text mail often has no blank lines, so the paragraph around them may be the
+  whole mail), and any paragraph matching `cleanup.extra_patterns`;
 - Teams / Zoom / Webex / Google Meet join blocks (join links, meeting ids, passcodes, dial-in numbers),
   including company templates that start with "Host:" / "Meeting ID:" fields rather than a "Join"
   line, in Outlook's text form and in Markdown tables converted from `body.html`;
@@ -180,7 +184,9 @@ batches, `kbmail review`, and the converted thread (so into `raw/`). It removes:
 
 Each part between quoted-history markers is cleaned on its own. It errs on the side of keeping
 text: a closing on the first line ("Thanks! Here is ...") is content, and the block after a closing
-is kept when it has a P.S., a line over 100 characters, or more than 10 lines. Turn it off with
+is kept when it has a sentence, a question, a list, a P.S., a line over 100 characters, or more than 10 lines. A
+disclaimer needs two phrases of a legal footer: "please treat this email as confidential: ..." is content, and so is
+"Join the meeting on Friday: ...". Turn it off with
 `cleanup.boilerplate: false`.
 
 ## Quoted history (replies and forwards)
@@ -231,6 +237,10 @@ already in the thread are left out. A thread waits until all its images are desc
 rebuilt when the thread gets new messages, or when its rendered text changes (an image description or
 Mermaid diagram added or fixed); `kb_convert.json` keeps a hash of the rendered thread for that.
 
+After a restore from git, the export only has recent mail. When a raw file has messages that aren't exported here,
+its text is kept word for word and new messages are added below it (`kept` in `kb_convert.json`). Once the older
+mail is exported too, the file is built from the mail again.
+
 The summary, key points and action items of a thread live on its wiki episode page, written by
 `/kb-wiki-ingest`. Earlier versions also had Copilot write them into the raw file (`/kb-format`), so
 every thread was read in full twice. Raw files from those versions keep that summary until their thread
@@ -273,8 +283,10 @@ place to add one (e.g. a local sentence-transformers index) if the wiki grows pa
 * The interactive `kbmail review` doesn't hold the lock for the whole session. Each answer is
   written under the lock into a fresh copy of `labels.json`, so thread labels and Copilot proposals
   written meanwhile are kept, and the user's confirmations are never overwritten.
-* `kbmail sync` records failed Outlook / Teams / directory steps in `state/runs.json` (`sync.problems`)
-  and exits with 1. `kbmail status` lists them first, plus a warning when the last mail export is
+* Every step of `kbmail sync` runs on its own: a failed one is recorded in `state/runs.json` (`sync.problems`),
+  the others still run, and the exit code is 1. In the export and in KB conversion, one damaged mail or
+  attachment is left out and reported, not the whole run. `kbmail status` lists the problems first, plus a warning
+  when the last mail export is
   older than `sync.warn_after_days`. "Outlook not available" (not Windows) is not a failure.
 * JSON and YAML state is written to a temporary file and renamed, so a crash never leaves a
   half-written file.
@@ -284,11 +296,21 @@ place to add one (e.g. a local sentence-transformers index) if the wiki grows pa
 * Redaction before raw/: passwords and PINs (`password: x`, `Password is x2`, `PW: x`,
   `Password=x;` in connection strings), API keys/tokens (AWS, GitHub, Slack,
   OpenAI-style, Bearer, HTTP Basic), credentials in URLs (`https://user:x@host`), Azure `AccountKey`
-  and SAS `sig=`, private keys, card numbers, plus your own `privacy.extra_patterns`. Previews in
-  labeling and selection batches are redacted too. A card number must pass the Luhn check, start
+  and SAS `sig=`, JWTs, private keys, card numbers, plus your own `privacy.extra_patterns`. Names count with a prefix
+  (`DB_PASSWORD`, `adminPassword`), quotes or emphasis (`"password": "x"`, `**Password:** x`), a full-width colon,
+  as 密码, and in tables: the cell after "Password" and the column below it. Everything Copilot reads in `work/`
+  (batches, digests, triage, writing samples) is redacted the same way. `kbmail git check` looks for the same
+  patterns, but not at text that is redacted already. A card number must pass the Luhn check, start
   with an issuer prefix, and be written in groups (`4111 1111 1111 1111`) or follow a word such as
   "card": a bare run of digits passes the Luhn check one time in ten, and order or
   tracking numbers are knowledge worth keeping. After "is", only a value with a digit or
   symbol counts as a password, so "the password is required" keeps its text.
 * Copilot instructions forbid sending content to external services and storing non-work personal data.
 * `kbmail` never sends mail. `draft-outlook` only saves to Drafts.
+* `kbmail questions ingest` and `kbmail directory` contact only hosts in `~/.kbmail/allowed_hosts.txt`
+  (`kbmail/hosts.py`). Redirects are checked too, and LDAP referrals are not followed. The list can't be a setting,
+  because Copilot can edit everything in the workspace.
+* Windows contacts a server as soon as a program looks at `\\server\share`, and may offer it your login. So network
+  paths need their server on the same list: `main()` checks the arguments in `PATH_ARGS`, `Workspace.find()` the
+  workspace, and `Workspace.path()` absolute paths from state files and front matter. New arguments that name files
+  belong in `PATH_ARGS`; a test fails for one that isn't classified.

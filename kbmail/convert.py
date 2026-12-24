@@ -23,8 +23,10 @@ import re
 import sys
 import types
 import zipfile
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 TEXT_EXT = {".txt", ".md", ".csv", ".json", ".log", ".yaml", ".yml", ".xml"}
 CONVERTIBLE_EXT = {
@@ -201,7 +203,29 @@ def file_to_markdown(path: Path) -> tuple[str, str | None]:
         _set_current(None)
 
 
-def url_to_markdown(url: str) -> tuple[str, str | None]:
+FETCH_TIMEOUT = (10, 60)  # seconds to connect, and to wait for more data
+
+
+def _guarded_session(allowed: Callable[[str], bool]):
+    import requests  # comes with markitdown
+
+    class GuardedSession(requests.Session):
+        """Checks the host of every request it sends, also when a page redirects."""
+
+        def send(self, request, **kw):
+            host = urlsplit(request.url).hostname or ""
+            if not allowed(host):
+                raise PermissionError(f"the page redirects to {host}, which is not an allowed host")
+            kw["timeout"] = kw.get("timeout") or FETCH_TIMEOUT
+            return super().send(request, **kw)
+
+    session = GuardedSession()
+    session.headers["Accept"] = "text/markdown, text/html;q=0.9, text/plain;q=0.8, */*;q=0.1"  # as markitdown does
+    return session
+
+
+def url_to_markdown(url: str, allowed: Callable[[str], bool]) -> tuple[str, str | None]:
+    """Return (markdown, error) for a web page, sending requests only to hosts for which `allowed(host)` is true."""
     md = _markitdown()
     if md is None:
         return "", "markitdown is not installed"
@@ -209,7 +233,9 @@ def url_to_markdown(url: str) -> tuple[str, str | None]:
         return "", f"skipped: it crashed an earlier run (see {CRASH_FILE})"
     _set_current(url)
     try:
-        res = md.convert(url)
+        with _guarded_session(allowed) as session, session.get(url, stream=True) as response:
+            response.raise_for_status()
+            res = md.convert(response)
         return (getattr(res, "markdown", None) or res.text_content or ""), None
     except Exception as e:
         return "", f"{type(e).__name__}: {e}"[:300]

@@ -160,6 +160,10 @@ kbmail git eol                # converts the remaining CRLF files to LF
 git add -A                    # no warnings
 ```
 
+After an update that improves redaction or cleanup, or when you change `privacy.*` or `cleanup.*`, run
+`kbmail kb convert --force`: it rebuilds the mail threads in `raw/` and redacts everything else there again. A secret
+that was pushed before stays in the git history: change that password.
+
 The workspace's own `README.md` has the full table of what is tracked and why, the routine, and
 how to restore on another machine.
 
@@ -209,13 +213,33 @@ variables, kbmail warns and you can move those settings into `kbmail.yaml`.
 | 6 | Pick threads with durable knowledge | Copilot | `kbmail kb prepare` → `/kb-select` → `kbmail kb import` |
 | 7 | Convert selected mail + attachments (markitdown) and build the `raw/` files (no Copilot step: the wiki episode page in step 10 is the summary) | kbmail | `kbmail kb convert` (also runs `kbmail kb assemble`) |
 | 8 | Images: vision **off** → you describe them in `review/images/descriptions.yaml` (preview `REVIEW.md`), vision **on** → `/kb-images`. SVGs: kbmail converts draw.io exports and simple box-and-arrow diagrams to Mermaid itself and skips icons; for the rest `/kb-svg` works from a text digest (no vision needed) | you / Copilot | `kbmail images import` (or `kbmail images describe`); `kbmail svg2mermaid <file>` for any SVG |
-| 9 | Answer what Copilot didn't understand; give links to documentation | you | edit `review/questions.yaml` (or `kbmail questions answer`), then `kbmail questions ingest` (fetches URLs into `raw/web/`). Drop your own documents into `raw/inbox/` → `kbmail raw import` |
+| 9 | Answer what Copilot didn't understand; give links to documentation | you | edit `review/questions.yaml` (or `kbmail questions answer`), then `kbmail questions ingest` (fetches linked pages into `raw/web/`, from [hosts you allow](#hosts-kbmail-may-contact)). Drop your own documents into `raw/inbox/` → `kbmail raw import` |
 | 10 | Build the wiki (LLM Wiki v2: tiers, confidence, supersession, typed graph) | Copilot | `kbmail wiki queue` → `/kb-wiki-ingest` → `kbmail wiki lint` → `/kb-wiki-lint` |
 | 11 | Draft mail on a topic / reply to a message; get suggestions of what to send or answer | Copilot | `/kb-style` once; then `/kb-draft`, `/kb-suggest` (uses `kbmail triage`), `kbmail draft-outlook drafts/x.md` puts a draft in Outlook (never sends) |
 | 12 | Infer people and relationships. Optional: titles, departments and reporting lines from the corporate directory (LDAP/AD, [docs/directory.md](docs/directory.md)) | kbmail + Copilot | `kbmail directory sync` (optional) → `kbmail people build` → `/kb-people` (corrections in `config/people.yaml`) |
 
 `kbmail status` shows at any time what is done and the next action. `/kb-ask` answers questions from
 the wiki with citations and can file good answers back into it.
+
+### Hosts kbmail may contact
+
+kbmail contacts only hosts you list in `%USERPROFILE%\.kbmail\allowed_hosts.txt`, one per line: `wiki.contoso.com`,
+or `*.contoso.com` for a whole domain. That applies to:
+
+- links in your answers (`kbmail questions ingest`)
+- your company's directory server (`kbmail directory`)
+- network paths such as `\\fileserver\team\kb`, for a workspace or for files you give to a command. Drives with a
+  letter (`Z:\kb`) don't need an entry.
+
+This creates the file and opens it:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.kbmail" | Out-Null; notepad "$HOME\.kbmail\allowed_hosts.txt"
+```
+
+Links to other hosts wait until you add the host, or save the page into `raw/inbox/` yourself. The list is outside
+the workspace on purpose: Copilot can edit every file inside it and runs `kbmail` without asking, so a mail that
+talks it into using another link, server or path must not be able to send your mail text or login anywhere.
 
 ### Which model for which step
 
@@ -271,6 +295,9 @@ and GPT-6 Astra 10×.
   a mail thread whose confirmed labels all agree gets those labels (`labeling.inherit_thread`), and
   follows if you change them later. Only new proposals appear in `kbmail review`. Spot-check thread
   labels with `kbmail review --source auto`.
+* `kbmail raw import` (part of `kbmail sync`) converts each document in `raw/inbox/` once and moves the original
+  to `raw/inbox/_imported/`. A new version of a document replaces the old one, and the wiki queue shows the diff.
+  Another document with the same name, such as next week's `Weekly sync.vtt`, gets a file of its own.
 * Signatures, legal disclaimers, "external sender" banners and Teams/Zoom join blocks are removed
   before mail text reaches Copilot or `raw/` (`cleanup.boilerplate`; add your own with
   `cleanup.extra_patterns`).
@@ -341,8 +368,10 @@ draft, commit, push or fetch web pages. Local automations only run while VS Code
 machine is awake. Keep the Task Scheduler job: it exports even when VS Code is closed, and a missed
 automation run is caught up only partly.
 
-`kbmail sync` exits with 1 when the Outlook, Teams or directory step fails (the other steps still
-run; Task Scheduler shows "Last Run Result" 0x1, and 0x3 when another kbmail command kept it waiting). `kbmail status` and the Copilot session hook then start with a warning, and also when no mail
+`kbmail sync` exits with 1 when a step fails (Outlook closed, VPN down, a mail or a hand-edited file it can't
+read). The other steps still run. A single mail or thread that fails is left out, named, and tried again next time.
+Task Scheduler shows "Last Run Result" 0x1, and 0x3 when another kbmail command kept it waiting.
+`kbmail status` and the Copilot session hook then start with a warning, and also when no mail
 was exported for `sync.warn_after_days` (2) days, so a broken scheduled task doesn't go unnoticed.
 kbmail commands that change state take turns: one started while another runs (say, the scheduled
 sync) waits for it, up to 10 minutes. `kbmail review` saves each answer as you go and keeps what

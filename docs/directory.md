@@ -23,10 +23,18 @@ haven't mailed you recently.
 ```powershell
 uv tool install -e ".[directory]" --reinstall     # ldap3, pycryptodome (NTLM), winkerberos (Windows)
 kbmail directory init                             # creates config/directory.yaml from the example
+# Add your directory server's name to the hosts kbmail may contact (see below):
+New-Item -ItemType Directory -Force "$HOME\.kbmail" | Out-Null; notepad "$HOME\.kbmail\allowed_hosts.txt"
 kbmail directory test                             # bind + look yourself up
 kbmail directory lookup someone@example.com       # one person, rendered with your `view`
 kbmail directory sync                             # you + people digest -> state/directory.json
 ```
+
+kbmail connects only to a server on your list of
+[hosts kbmail may contact](../README.md#hosts-kbmail-may-contact), `%USERPROFILE%\.kbmail\allowed_hosts.txt`. Copilot
+can edit `config/directory.yaml`, and your login goes to whatever server is named there. The list applies outside a
+workspace too. kbmail also doesn't follow referrals to other servers. If your contacts are spread over several
+domains of one Active Directory forest, use the global catalog (port 3269).
 
 `kbmail people build` (part of `kbmail sync`) then fills the `org` column of
 `work/people/PEOPLE_DIGEST.md`, and `/kb-people` uses it. With `enabled: true`, `kbmail sync`

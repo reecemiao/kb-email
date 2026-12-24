@@ -89,6 +89,8 @@ def process_svgs(ws: Workspace, reg: dict, force: bool = False, log=print) -> di
             continue
         if img.get("svg_kind") and not force:
             continue  # already analysed and left for Copilot
+        if not ws.path(img["file"]).exists():
+            continue  # fresh clone: image files are not in git; `kb convert` brings it back
         res = svg2mermaid.convert(ws.path(img["file"]).read_bytes(), img["file"].split("/")[-1])
         digest_path(ws, iid).write_text(res.digest, encoding="utf-8", newline="\n")
         embedded = []

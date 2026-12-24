@@ -17,10 +17,10 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 from itertools import batched
 from pathlib import Path
 
+from kbmail import batches
 from kbmail import images as imgs
 from kbmail.convert import (
     ANY_IMG_RE,
@@ -36,8 +36,9 @@ from kbmail.history import History
 from kbmail.labels import load_labels
 from kbmail.noise import render_clean
 from kbmail.records import fmt_people, fmt_person, message_index, read_message, threads
-from kbmail.redact import redact
+from kbmail.redact import redact, redact_for_copilot
 from kbmail.textutil import compact, dump_frontmatter, now_iso, parse_frontmatter, short_hash, slugify
+from kbmail.wiki import redact_sources
 from kbmail.workspace import OTHERS, Workspace
 
 SELECTION = "state/kb_selection.json"
@@ -76,9 +77,11 @@ def eligible_threads(ws: Workspace) -> dict[str, dict]:
 # ---------------------------------------------------------------- selection
 
 
-def prepare_select(ws: Workspace, batch_threads: int = 8, log=print) -> list[str]:
+def prepare_select(ws: Workspace, batch_threads: int | None = None, log=print) -> list[str]:
+    batch_threads = batch_threads or ws.cfg("kb.select_batch_threads", 8)
     sel = ws.load_json(SELECTION, {})
-    state = ws.load_json(SELECT_BATCHES, {"next": 1, "open": {}})
+    state = batches.load(ws, SELECT_BATCHES)
+    batches.recycle(ws, SELECT_BATCHES, state)
     in_open = {t for b in state["open"].values() for t in b["threads"]}
     todo = []
     for tid, t in eligible_threads(ws).items():
@@ -126,7 +129,7 @@ def prepare_select(ws: Workspace, batch_threads: int = 8, log=print) -> list[str
             lines += [
                 f"## Thread {tid}",
                 f"- areas: {', '.join(t['areas'])}",
-                f"- subject: {msgs[-1].get('subject', '')}",
+                f"- subject: {redact_for_copilot(ws, msgs[-1].get('subject') or '')}",
                 f"- {len(msgs)} message(s), {msgs[0].get('date', '')[:10]} .. {msgs[-1].get('date', '')[:10]}",
             ]
             if prev:
@@ -149,7 +152,7 @@ def prepare_select(ws: Workspace, batch_threads: int = 8, log=print) -> list[str
                 ]
                 if atts:
                     lines.append(f"attachments: {', '.join(atts)}")
-                lines += ["", redact(compact(text, chars))[0], ""]
+                lines += ["", redact_for_copilot(ws, compact(text, chars)), ""]
         p = ws.path(SELECT_DIR, f"{name}.md")
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("\n".join(lines), encoding="utf-8", newline="\n")
@@ -170,61 +173,144 @@ def prepare_select(ws: Workspace, batch_threads: int = 8, log=print) -> list[str
     return written
 
 
+def _texts(value, what: str) -> list[str]:
+    """A list of strings in Copilot's JSON; null means none, and a single string means one."""
+    items = [value] if isinstance(value, str) else value or []
+    if not isinstance(items, list) or not all(isinstance(x, str) for x in items):
+        raise ValueError(f"`{what}` must be a list of strings")
+    return [x.strip() for x in items if x.strip()]
+
+
+def _choice(obj: dict, what: str, words: tuple[str, ...]) -> str | list[str]:
+    """`"all"` / `"none"` or a list of ids or names."""
+    items = _texts(obj.get(what, "all"), what)
+    return items[0].lower() if len(items) == 1 and items[0].lower() in words else items
+
+
+def _selection(obj: dict, ids: list[str]) -> tuple[dict, list[str]]:
+    """Copilot's decision on one thread in the form `kb convert` relies on, and its questions for the user."""
+    if obj.get("decision") not in ("select", "skip"):
+        raise ValueError(f"bad decision: {obj.get('decision')!r}")
+    messages: str | list[str] = "all"
+    if obj["decision"] == "select" and obj.get("messages") is not None:
+        messages = _choice(obj, "messages", ("all",))
+        if not messages:
+            raise ValueError('`messages` is empty: list the ids to keep, or use "all"')
+        if messages != "all" and (unknown := [m for m in messages if m not in ids]):
+            raise ValueError(f"`messages`: {', '.join(unknown)} not in this thread")
+    entry = {
+        "decision": obj["decision"],
+        "title": str(obj.get("title") or "").strip(),
+        "reason": str(obj.get("reason") or "").strip(),
+        "topics": _texts(obj.get("topics"), "topics"),
+        "messages": messages,
+        "attachments": _choice(obj, "attachments", ("all", "none")) or "none",
+    }
+    return entry, _texts(obj.get("questions"), "questions")
+
+
 def import_select(ws: Workspace, log=print) -> dict:
     from kbmail.questions import add_question
 
     sel = ws.load_json(SELECTION, {})
-    state = ws.load_json(SELECT_BATCHES, {"next": 1, "open": {}})
-    stats = {"select": 0, "skip": 0, "errors": 0, "questions": 0}
+    state = batches.load(ws, SELECT_BATCHES)
+    stats = {"select": 0, "skip": 0, "errors": 0, "missing": 0, "questions": 0}
     for name, b in list(state["open"].items()):
         rp = ws.path(b["result"])
         if not rp.exists():
             continue
-        for n, line in enumerate(rp.read_text(encoding="utf-8").splitlines(), 1):
+        try:
+            lines = batches.read_answer(rp).splitlines()
+        except (OSError, ValueError) as e:
+            lines = []
+            stats["errors"] += 1
+            log(f"  {name}: {e}")
+        for n, line in enumerate(lines, 1):
             line = line.strip().rstrip(",")
             if not line or line.startswith(("```", "#", "//")):
                 continue
             try:
                 obj = json.loads(line)
                 tid = obj["thread"]
-                if tid not in b["ids"] or obj.get("decision") not in ("select", "skip"):
-                    raise ValueError(f"bad thread/decision: {tid} {obj.get('decision')}")
+                if tid not in b["ids"]:
+                    raise ValueError(f"unknown thread: {tid}")
+                entry, asked = _selection(obj, b["ids"][tid])
             except (ValueError, KeyError, TypeError) as e:
                 stats["errors"] += 1
                 log(f"  {name} line {n}: {e}")
                 continue
-            sel[tid] = {
-                "decision": obj["decision"],
-                "title": obj.get("title", ""),
-                "reason": obj.get("reason", ""),
-                "topics": obj.get("topics", []),
-                "messages": obj.get("messages", "all"),
-                "attachments": obj.get("attachments", "all"),
-                "assessed_ids": b["ids"][tid],
-                "assessed_at": now_iso(),
-            }
-            stats[obj["decision"]] += 1
-            for q in obj.get("questions") or []:
-                add_question(ws, q, context=f"thread {tid}: {obj.get('title', '')}", step="kb-select")
+            entry["assessed_ids"] = b["ids"][tid]
+            if all(sel.get(tid, {}).get(k) == v for k, v in entry.items()):
+                continue  # imported before; the file came back because of other lines
+            sel[tid] = {**entry, "assessed_at": now_iso()}
+            stats[entry["decision"]] += 1
+            for q in asked:
+                add_question(ws, q, context=f"thread {tid}: {entry['title']}", step="kb-select")
                 stats["questions"] += 1
-        done = ws.path(SELECT_DIR, "done")
-        done.mkdir(parents=True, exist_ok=True)
-        for f in (ws.path(b["file"]), rp):
-            if f.exists():
-                shutil.move(str(f), done / f.name)
-        del state["open"][name]
-    ws.save_json(SELECTION, sel)
-    ws.save_json(SELECT_BATCHES, state)
+        ws.save_json(SELECTION, sel)
+        if missing := [t for t in b["threads"] if sel.get(t, {}).get("assessed_ids") != b["ids"][t]]:
+            stats["missing"] += len(missing)
+            log(
+                f"  {name}: no valid line for {len(missing)} thread(s): {', '.join(missing)}. Correct {b['result']} "
+                "(or write it again with only these) and import again. If nobody does, the next `kbmail kb prepare` "
+                "queues them again."
+            )
+            batches.reject(ws, SELECT_BATCHES, state, name)
+            continue
+        batches.close(ws, SELECT_BATCHES, state, name)
     ws.record_run("kb_import", **stats)
-    log(f"KB selection imported: {stats}. Next: `kbmail kb convert`.")
+    then = "correct the lines above and import again" if stats["missing"] else "`kbmail kb convert`"
+    log(f"KB selection imported: {stats}. Next: {then}.")
     return stats
 
 
 # ---------------------------------------------------------------- conversion
 
 
-def _signature(msgs: list[dict]) -> str:
-    return short_hash("|".join(f"{m['id']}:{m.get('updated_at', '')}" for m in msgs), 10)
+def _signature(msgs: list[dict], kept: list[str] | tuple = ()) -> str:
+    return short_hash("|".join([*kept, *(f"{m['id']}:{m.get('updated_at', '')}" for m in msgs)]), 10)
+
+
+_ENTRY_RE = re.compile(r"^### \d{4}-\d\d-\d\d.* \(\w+\)$", re.M)  # a message in a raw file, see _conversation()
+
+
+def _kept_in_raw(ws: Workspace, prev: dict | None, index) -> dict:
+    """What to take over from a thread's raw file as it is: {"ids": messages, "entries": their number of entries}.
+
+    Empty when this machine's export has every message of the thread. After a restore from git and an export of the
+    last 30 days it doesn't, and building the file from the exported part alone would drop the older messages."""
+    ids = (prev or {}).get("message_ids", [])
+    if all(i in index for i in ids):
+        return {}
+    raw = ws.path(prev["raw_target"])
+    if prev.get("kept") or not raw.exists():
+        return prev.get("kept") or {}
+    # A mail never changes, so the exported ones are taken over too. A chat-day may have got more messages since:
+    # it is added again as it is now.
+    kept = [i for i in ids if i not in index or index.get(i).get("kind") != "chat"]
+    return {"ids": kept, "entries": len(_ENTRY_RE.findall(raw.read_text(encoding="utf-8")))}
+
+
+def _add_to_raw(ws: Workspace, e: dict, front: dict, conversation: str) -> tuple[dict, str]:
+    """Front matter and conversation for a raw file whose first entries are kept (see _kept_in_raw)."""
+    raw = ws.path(e["raw_target"])
+    if not raw.exists():
+        return front, conversation
+    old, body = parse_frontmatter(raw.read_text(encoding="utf-8"))
+    text = body.split("\n## Conversation\n", 1)[-1]
+    starts = [m.start() for m in _ENTRY_RE.finditer(text)]
+    if len(starts) > e["kept"]["entries"]:
+        text = text[: starts[e["kept"]["entries"]]]  # what an earlier run added below is rendered again
+    people = dict.fromkeys([*(old.get("participants") or []), *front["participants"]])
+    period = [str(d.get("period") or "").split(" .. ") for d in (old, front)]
+    front = {**front, "participants": list(people), "period": f"{period[0][0]} .. {period[1][-1]}"}
+    return front, f"{text.strip()}\n\n{conversation}"
+
+
+def _subject(ws: Workspace, msgs: list[dict]) -> str:
+    """The thread's subject for raw/, where Copilot gave no title."""
+    subject = (msgs[-1].get("subject") or "") if msgs else ""
+    return redact_for_copilot(ws, subject) if ws.cfg("privacy.redact", True) else subject
 
 
 def _raw_target(ws: Workspace, tid: str, msgs: list[dict], areas: list[str], title: str) -> str:
@@ -232,7 +318,7 @@ def _raw_target(ws: Workspace, tid: str, msgs: list[dict], areas: list[str], tit
     base = "raw/teams" if src == "teams" else "raw/email"
     area = slugify(areas[0] if areas else "general", 30)
     date = msgs[0].get("date", "")[:10]
-    return f"{base}/{area}/{date}_{slugify(title or msgs[-1].get('subject', ''), 50)}_{tid}.md"
+    return f"{base}/{area}/{date}_{slugify(title or _subject(ws, msgs), 50)}_{tid}.md"
 
 
 def _convert_message(ws: Workspace, reg: dict, tid: str, m: dict, quoting: dict, att_choice) -> list[str]:
@@ -308,6 +394,24 @@ def convert(ws: Workspace, force: bool = False, log=print) -> dict:
         return _convert(ws, force, log)
 
 
+def _thread_source(ws: Workspace, reg: dict, tid: str, s: dict, msgs: list[dict], areas: list[str]) -> tuple[str, int]:
+    """thread.src.md of one selected thread, and the number of redactions in it."""
+    parts = [
+        f"# {s.get('title') or msgs[-1].get('subject', '')}",
+        "",
+        f"- thread: {tid}",
+        f"- areas: {', '.join(areas)}",
+        f"- topics: {', '.join(_texts(s.get('topics'), 'topics'))}",
+        f"- messages: {len(msgs)} ({msgs[0].get('date', '')[:10]} .. {msgs[-1].get('date', '')[:10]})",
+        "",
+    ]
+    quoting = {"history": History.of(ws), "scope": {m["id"] for m in msgs}, "seen": {}}
+    for m in msgs:
+        parts += _convert_message(ws, reg, tid, m, quoting, s.get("attachments", "all"))
+    text = "\n".join(parts)
+    return redact(text, ws.cfg("privacy.extra_patterns", [])) if ws.cfg("privacy.redact", True) else (text, 0)
+
+
 def _convert(ws: Workspace, force: bool, log) -> dict:
     sel = ws.load_json(SELECTION, {})
     conv = ws.load_json(CONVERTED, {})
@@ -315,40 +419,35 @@ def _convert(ws: Workspace, force: bool, log) -> dict:
     all_threads = eligible_threads(ws)
     index = message_index(ws)
     stats = {"converted": 0, "unchanged": 0, "redactions": 0}
+    failed: list[str] = []
     for tid, s in sel.items():
         if s["decision"] != "select":
             continue
         t = all_threads.get(tid)
         msgs = t["messages"] if t else [index.get(i) for i in s["assessed_ids"] if index.get(i)]
-        keep = s.get("messages", "all")
+        keep = s.get("messages") or "all"
         if keep != "all":
             msgs = [m for m in msgs if m["id"] in keep or m["id"] not in s["assessed_ids"]]
-        if not msgs:
-            continue
-        sig = _signature(msgs)
         prev = conv.get(tid)
+        kept = _kept_in_raw(ws, prev, index)
+        msgs = [m for m in msgs if m["id"] not in kept.get("ids", [])]
+        if not msgs:
+            stats["unchanged"] += bool(kept)
+            continue
+        sig = _signature(msgs, kept.get("ids", ()))
         unchanged = bool(prev) and prev.get("signature") == sig and not force
         if unchanged and (ws.path(CONVERT_DIR, tid, "thread.src.md").exists() or is_assembled(ws, prev)):
             stats["unchanged"] += 1
             continue  # (work/ is not in git: a fresh clone rebuilds unassembled threads here)
         areas = (t or {}).get("areas") or (prev or {}).get("areas") or []
         target = (prev or {}).get("raw_target") or _raw_target(ws, tid, msgs, areas, s.get("title", ""))
-        parts = [
-            f"# {s.get('title') or msgs[-1].get('subject', '')}",
-            "",
-            f"- thread: {tid}",
-            f"- areas: {', '.join(areas)}",
-            f"- topics: {', '.join(s.get('topics', []))}",
-            f"- messages: {len(msgs)} ({msgs[0].get('date', '')[:10]} .. {msgs[-1].get('date', '')[:10]})",
-            "",
-        ]
-        quoting = {"history": History.of(ws), "scope": {m["id"] for m in msgs}, "seen": {}}
-        for m in msgs:
-            parts += _convert_message(ws, reg, tid, m, quoting, s.get("attachments", "all"))
-        text = "\n".join(parts)
-        if ws.cfg("privacy.redact", True):
-            text, n = redact(text, ws.cfg("privacy.extra_patterns", []))
-            stats["redactions"] += n
+        try:
+            text, n = _thread_source(ws, reg, tid, s, msgs, areas)
+        except Exception as e:  # a damaged mail or attachment must not keep every other thread out of raw/
+            failed.append(f"thread {tid} ({s.get('title') or msgs[-1].get('subject', '')}): {type(e).__name__}: {e}")
+            log(f"  not converted: {failed[-1]}")
+            continue
+        stats["redactions"] += n
         d = ws.path(CONVERT_DIR, tid)
         d.mkdir(parents=True, exist_ok=True)
         (d / "thread.src.md").write_text(text, encoding="utf-8", newline="\n")
@@ -358,7 +457,8 @@ def _convert(ws: Workspace, force: bool, log) -> dict:
             "raw_target": target,
             "areas": areas,
             "title": s.get("title", ""),
-            "message_ids": [m["id"] for m in msgs],
+            "message_ids": [*kept.get("ids", []), *(m["id"] for m in msgs)],
+            **({"kept": kept} if kept else {}),
             "images": sorted(set(_markers(text))),
         }
         stats["converted"] += 1
@@ -370,13 +470,16 @@ def _convert(ws: Workspace, force: bool, log) -> dict:
     imgs.save(ws, reg)
     imgs.write_review_files(ws, reg)
     ws.save_json(CONVERTED, conv)
-    ws.record_run("kb_convert", **stats)
+    ws.record_run("kb_convert", **stats, failed=len(failed))
     log(
         f"Converted {stats['converted']} thread(s) "
-        f"({stats['unchanged']} unchanged, {stats['redactions']} redaction(s))."
+        f"({stats['unchanged']} unchanged, {stats['redactions']} redaction(s))"
+        + (f"; {len(failed)} failed and will be tried again next time." if failed else ".")
     )
-    assemble(ws, log=log)
-    return stats
+    assemble(ws, force=force, log=log)
+    if force and ws.cfg("privacy.redact", True):
+        redact_sources(ws, log=log)
+    return {**stats, "failed": failed}
 
 
 def _markers(text: str) -> list[str]:
@@ -494,18 +597,21 @@ def assemble(ws: Workspace, force: bool = False, log=print) -> dict:
             log(f"  {tid}: waiting for image descriptions ({', '.join(pending)}); not assembled yet.")
             continue
         msgs = [r for i in e.get("message_ids", []) if (r := index.get(i))]
-        title = str(e.get("title") or (msgs[-1].get("subject", "") if msgs else tid)).strip()
+        title = str(e.get("title") or _subject(ws, msgs) or tid).strip()
         front = {
             "title": title,
             "thread": tid,
             "source_version": e["signature"],
             "areas": e.get("areas", []),
-            "topics": sel.get(tid, {}).get("topics") or [],
+            "topics": _texts(sel.get(tid, {}).get("topics"), "topics"),
             "period": f"{msgs[0].get('date', '')[:10]} .. {msgs[-1].get('date', '')[:10]}" if msgs else "",
             "participants": _participants(msgs),
             "message_ids": e.get("message_ids", []),
         }
-        doc = f"# {title}\n\n{GENERATED_MARK}\n\n## Conversation\n\n{_conversation(text)}\n"
+        conversation = _conversation(text)
+        if e.get("kept"):
+            front, conversation = _add_to_raw(ws, e, front, conversation)
+        doc = f"# {title}\n\n{GENERATED_MARK}\n\n## Conversation\n\n{conversation}\n"
         target = ws.path(e["raw_target"])
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(dump_frontmatter(front, doc), encoding="utf-8", newline="\n")

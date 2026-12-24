@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+import traceback
 from pathlib import Path
 
 from kbmail.lock import LockBusy, workspace_lock
@@ -50,17 +51,19 @@ def cmd_export(args):
     from kbmail import outlook
 
     ws = _ws(args)
+    failed = []
     if not args.calendar_only:
-        outlook.export_mail(
+        failed = outlook.export_mail(
             ws,
             days=args.days,
             include_subfolders=args.include_subfolders,
-            all_folders=ws.opt(args.all_folders, "outlook.all_folders"),
+            all_folders=args.all_folders,
             folders=args.folder or None,
             force=args.force,
-        )
+        )["failed"]
     if args.calendar_only or ws.opt(args.calendar, "outlook.calendar"):
         outlook.export_calendar(ws, days=args.days)
+    return 1 if failed else 0
 
 
 def cmd_import_eml(args):
@@ -73,26 +76,36 @@ def cmd_sync(args):
     """Delta run of every deterministic step; prints what Copilot should do next."""
     from kbmail import assist, kb, people, wiki
     from kbmail.labels import prepare_batches
-    from kbmail.status import print_status
+    from kbmail.redact import redact_for_copilot
+    from kbmail.status import OUTSIDE_STEPS, print_status
 
     ws = _ws(args)
-    # Steps that talk to Outlook, Teams or the directory may fail (Outlook closed, token expired, VPN
-    # down). The rest still runs on what is already exported, but the failure is recorded in
-    # runs.json, shown by `kbmail status` / the Copilot session hook, and makes the exit code 1, so a
-    # scheduled task doesn't keep "succeeding" for weeks without new mail.
+    # Any step may fail: Outlook closed, VPN down, a mail or a hand-edited file kbmail can't read. The others still
+    # run on what is there, but the failure is recorded in runs.json, shown by `kbmail status` / the Copilot
+    # session hook, and makes the exit code 1, so a scheduled task doesn't keep "succeeding" for weeks.
     problems: list[dict] = []
 
     def attempt(step: str, fn) -> None:
         try:
-            fn()
+            result = fn()
         except Exception as e:
             from kbmail.outlook import OutlookUnavailable
 
             if isinstance(e, OutlookUnavailable):  # not Windows / no pywin32: import-eml workspaces
                 print(f"({step} skipped: {e})")
                 return
-            print(f"{step} FAILED: {type(e).__name__}: {e}", file=sys.stderr)
-            problems.append({"step": step, "error": f"{type(e).__name__}: {e}"[:300]})
+            if step not in OUTSIDE_STEPS:
+                traceback.print_exc()  # for state/sync.log: this one is about the data or kbmail itself
+            error = f"{type(e).__name__}: {e}"
+        else:
+            # A step that went on without some items lists them.
+            failed = result.get("failed") if isinstance(result, dict) else None
+            if not failed:
+                return
+            error = f"{len(failed)} left out: {failed[0]}"
+        print(f"{step} FAILED: {error}", file=sys.stderr)
+        # runs.json is in git and Copilot reads the status, and the text may quote a subject.
+        problems.append({"step": step, "error": redact_for_copilot(ws, error)[:300]})
 
     export_on = ws.opt(args.export, "sync.export")
     within = ws.opt(args.skip_export_within, "sync.skip_export_within_hours") or 0
@@ -113,16 +126,17 @@ def cmd_sync(args):
         def export():
             from kbmail import outlook
 
-            outlook.export_mail(ws)
+            result = outlook.export_mail(ws)
             if ws.cfg("outlook.calendar"):
                 outlook.export_calendar(ws)
+            return result
 
         attempt("export", export)
-    prepare_batches(ws)
-    kb.prepare_select(ws)
-    kb.convert(ws)
-    wiki.raw_import(ws)
-    wiki.write_queue(ws)
+    attempt("labeling queue", lambda: prepare_batches(ws))
+    attempt("KB selection queue", lambda: kb.prepare_select(ws))
+    attempt("KB conversion", lambda: kb.convert(ws))
+    attempt("raw/inbox import", lambda: wiki.raw_import(ws))
+    attempt("wiki queue", lambda: wiki.write_queue(ws))
     if ws.cfg("directory.enabled"):
 
         def directory_sync():  # never prompts here: needs directory.auth kerberos or KBMAIL_DIRECTORY_PASSWORD
@@ -132,8 +146,8 @@ def cmd_sync(args):
             directory.sync(ws, interactive=False)
 
         attempt("directory lookup", directory_sync)
-    people.build(ws)
-    assist.triage(ws)
+    attempt("people digest", lambda: people.build(ws))
+    attempt("triage", lambda: assist.triage(ws))
     ws.record_run("sync", problems=problems)
     print()
     print_status(ws)
@@ -182,9 +196,9 @@ def cmd_label(args):
 
     ws = _ws(args)
     if args.action == "prepare":
-        labels.prepare_batches(ws, args.batch_size, ws.opt(args.limit, "labeling.limit"))
+        labels.prepare_batches(ws, args.batch_size, args.limit)
     elif args.action == "import":
-        labels.import_results(ws)
+        return 1 if labels.import_results(ws)["missing"] else 0
     elif args.action == "counts":
         print(labels.label_counts(ws))
 
@@ -237,14 +251,17 @@ def cmd_kb(args):
     from kbmail import kb
 
     ws = _ws(args)
-    {
-        "prepare": lambda: kb.prepare_select(ws, ws.opt(args.batch_threads, "kb.select_batch_threads")),
+    result = {
+        "prepare": lambda: kb.prepare_select(ws, args.batch_threads),
         "import": lambda: kb.import_select(ws),
         "convert": lambda: kb.convert(ws, force=args.force),
         "assemble": lambda: kb.assemble(ws, force=args.force),
         "queue": lambda: kb.assemble(ws),  # name used by earlier versions
         "status": lambda: print(kb.status(ws)),
     }[args.action]()
+    if args.action == "convert":
+        return 1 if result["failed"] else 0
+    return 1 if args.action == "import" and result["missing"] else 0
 
 
 def cmd_images(args):
@@ -368,6 +385,8 @@ def cmd_directory(args):
                     return 2
             for email in emails:
                 print(directory.as_json(d.card(email, args.view)))
+            if note := d.referral_note():
+                print(note, file=sys.stderr)
         finally:
             conn.unbind()
     except directory.DirectoryError as e:
@@ -379,6 +398,7 @@ def cmd_directory(args):
 def _directory_init(ws, target: str | None) -> int:
     import shutil
 
+    from kbmail.hosts import hosts_file
     from kbmail.workspace import DIRECTORY_FILE, TEMPLATE_DIR
 
     example = TEMPLATE_DIR / "config" / "directory.example.yaml"
@@ -395,14 +415,24 @@ def _directory_init(ws, target: str | None) -> int:
         return 0
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(example, dst)
-    print(f"Created {dst}. Fill in server, search_base, ca_certs_file and your schema, then `kbmail directory test`.")
+    print(
+        f"Created {dst}. Fill in server, search_base, ca_certs_file and your schema, and add the server's name to "
+        f"{hosts_file()}. Then run `kbmail directory test`."
+    )
     return 0
 
 
 def cmd_people(args):
     from kbmail import people
 
-    people.build(_ws(args))
+    ws = _ws(args)
+    if args.action == "build":
+        people.build(ws)
+        return 0
+    if not args.email and not args.all:
+        print("say whose pages are up to date: `kbmail people mark <email>...` or --all", file=sys.stderr)
+        return 2
+    return 1 if people.mark(ws, args.email, everyone=args.all) else 0
 
 
 def cmd_triage(args):
@@ -565,7 +595,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--all-folders",
         action=toggle,
-        help="all mail folders of the default store (default: outlook.all_folders = false, Inbox + Sent Items)",
+        help="all mail folders of the default store with their subfolders "
+        "(default: outlook.all_folders = false, Inbox + Sent Items)",
     )
     s.add_argument(
         "--folder",
@@ -658,8 +689,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--force",
         action="store_true",
-        help="(convert) reconvert unchanged threads; (assemble) rebuild every raw file, "
-        "dropping summaries written by /kb-format in earlier versions",
+        help="(convert) reconvert every thread and apply the current redaction to all of raw/; (assemble) rebuild "
+        "every raw file. Both drop summaries written by /kb-format in earlier versions",
     )
     s.set_defaults(func=cmd_kb)
 
@@ -683,7 +714,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--fetch",
         action=toggle,
-        help="fetch URLs found in answers into raw/web (default: questions.fetch_links)",
+        help="fetch URLs found in answers into raw/web (default: questions.fetch_links); only from the hosts "
+        "listed in ~/.kbmail/allowed_hosts.txt",
     )
     s.set_defaults(func=cmd_questions)
 
@@ -703,7 +735,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_wiki)
 
     s = sub.add_parser("people", help="relationship statistics -> work/people/PEOPLE_DIGEST.md")
-    s.add_argument("action", choices=["build"], nargs="?", default="build")
+    s.add_argument("action", choices=["build", "mark"], nargs="?", default="build")
+    s.add_argument("email", nargs="*", help="(mark) people whose wiki pages are up to date now")
+    s.add_argument("--all", action="store_true", help="(mark) everyone in the digest")
     s.set_defaults(func=cmd_people)
 
     s = sub.add_parser("directory", help="corporate directory (LDAP/AD): init | test | lookup <email> | sync people")
@@ -774,6 +808,7 @@ def main(argv=None) -> int:
     if args.cmd == "wiki" and args.action == "search" and not args.query:
         args.query = args.paths
     try:
+        _check_path_args(args)
         if _needs_lock(args):
             ws = Workspace.find(args.workspace)
             with workspace_lock(ws, " ".join(_command_words(args))):
@@ -787,6 +822,22 @@ def main(argv=None) -> int:
         print(e, file=sys.stderr)
         return 3
     return int(rc or 0)
+
+
+# Arguments that name files or folders: network paths in them are refused (see kbmail.hosts). The workspace is checked
+# where it is looked up, and `--folder` is a folder in Outlook.
+PATH_ARGS = ("path", "paths", "file", "output", "config")
+
+
+def _check_path_args(args) -> None:
+    from kbmail.hosts import check_path
+
+    if args.cmd == "wiki":
+        return  # names of files in raw/, or the words of a search
+    for name in PATH_ARGS:
+        value = getattr(args, name, None) or []
+        for p in [value] if isinstance(value, str) else value:
+            check_path(p)
 
 
 # Commands that change no state (a rebuilt cache is fine to lose), so they never wait for the lock.

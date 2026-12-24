@@ -28,4 +28,5 @@ For people marked `changed` (all of them on the first run), within the top of th
 3. Keep `wiki/people/_relationships.md`: a Mermaid graph (owner at the centre, edges labelled with the
    relationship) and a table of the top contacts.
 4. Low-confidence guesses (< 0.6) → add a question: `kbmail questions add "Is <name> your manager or a peer?" --step people`.
-Update `wiki/index.md` and `wiki/log.md`.
+Update `wiki/index.md` and `wiki/log.md`. Then run `kbmail people mark <email>...` for the people you have dealt
+with (`--all` when that was the whole table). It clears their `changed` mark until there is new activity.

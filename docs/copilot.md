@@ -110,8 +110,10 @@ knowledge base never contains silent "[image]" holes.
   rule (Local), or **Always Allow** for `kbmail` at the first prompt (Copilot harness). Avoid
   **Allow all** / **Autopilot** on a mailbox workspace unless you trust every input: mail content is
   untrusted text and could carry prompt-injection attempts.
-* The KB Librarian has no web tools. `kbmail` itself fetches only the links *you* put into
-  `review/questions.yaml`.
+* The KB Librarian has no web tools. `kbmail` itself fetches only links in `review/questions.yaml`, and only from
+  hosts you list in `~/.kbmail/allowed_hosts.txt`. Copilot can edit the first file but not the second one without
+  your approval. The server for `kbmail directory` and servers in network paths (`\\server\share`) have to be on the
+  same list.
 * If your organization enables agent sandboxing, allow the workspace folder for terminal commands
   (`kbmail` reads and writes only inside it, except for Outlook COM and the Teams Graph export).
 
@@ -130,7 +132,7 @@ knowledge base never contains silent "[image]" holes.
     points and action items. For an updated thread the wiki queue shows only the diff.
 * Batch sizes (`labeling.batch_size`, `kb.select_batch_threads`) keep each file within a comfortable
   context size. Lower them if Copilot starts skipping items. The importers report missing ids, and
-  those items return to the queue.
+  the batch stays open until they are corrected. What nobody corrects returns to the queue.
 * Experimental: `context: fork` in a skill's frontmatter runs it in its own subagent context (needs
   `github.copilot.chat.skillTool.enabled`). This can help for `kb-label` / `kb-select` on large
   backlogs.

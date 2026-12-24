@@ -17,7 +17,7 @@ import re
 import subprocess
 from pathlib import PurePosixPath
 
-from kbmail.redact import redact
+from kbmail.redact import secret_lines
 from kbmail.workspace import Workspace
 
 MAX_BYTES = 5_000_000
@@ -137,14 +137,6 @@ def eol(ws: Workspace, log=print) -> int:
     return 0
 
 
-def _secret_lines(text: str) -> list[int]:
-    out = []
-    for n, line in enumerate(text.splitlines(), 1):
-        if redact(line)[1]:
-            out.append(n)
-    return out
-
-
 def check(ws: Workspace, staged: bool = False, log=print) -> int:
     """Return 0 when everything is fine, 1 when something must not be committed."""
     if not is_repo(ws):
@@ -166,7 +158,7 @@ def check(ws: Workspace, staged: bool = False, log=print) -> int:
             )
             continue
         if PurePosixPath(path).suffix.lower() in TEXT_EXT:
-            lines = _secret_lines(data.decode("utf-8", "replace"))
+            lines = secret_lines(data.decode("utf-8", "replace"))
             if lines:
                 where = ", ".join(map(str, lines[:5])) + (" ..." if len(lines) > 5 else "")
                 problems.append(f"{path}: looks like a password/token/key on line(s) {where}")

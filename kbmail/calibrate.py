@@ -23,11 +23,12 @@ from datetime import datetime
 import yaml
 
 from kbmail.areas import configured_areas, write_areas
+from kbmail.batches import read_answer
 from kbmail.history import History
 from kbmail.labels import BATCHES, COPILOT, load_labels, save_labels
 from kbmail.noise import render_clean
 from kbmail.records import message_index, participants, read_message
-from kbmail.redact import redact
+from kbmail.redact import redact_for_copilot
 from kbmail.textutil import compact, email_domain, now_iso, parse_dt, tokenize
 from kbmail.workspace import OTHERS, Workspace
 
@@ -271,7 +272,7 @@ def prepare(ws: Workspace, log=print) -> str | None:
         rec = index.get(r["id"]) or {}
         conf = f", confidence {r['confidence']}" if r["confidence"] is not None else ""
         lines += [
-            f"### {r['id']} | {rec.get('subject') or '(no subject)'}",
+            f"### {r['id']} | {redact_for_copilot(ws, rec.get('subject') or '(no subject)')}",
             f"- {rec.get('date', '')[:10]} | from {(rec.get('from') or {}).get('email', '')}",
             f"- Copilot: {', '.join(r['proposed'])} ({r['reason'] or 'no reason'}{conf})"
             f" -> user: {', '.join(r['truth'])}",
@@ -286,7 +287,7 @@ def prepare(ws: Workspace, log=print) -> str | None:
         if r["id"] in texts:
             preview = compact(texts[r["id"]].split("\n", 2)[-1], 300)
             if preview.strip():
-                lines.append("> " + redact(preview)[0].replace("\n", " "))
+                lines.append("> " + redact_for_copilot(ws, preview).replace("\n", " "))
         lines.append("")
     lines += [
         f"## Keyword evidence (the {ag['reviewed']} reviewed messages above, as Copilot saw them)",
@@ -434,7 +435,11 @@ def import_result(ws: Workspace, note: str = "", requeue: bool = False, log=prin
         log(f"Nothing to import: run `kbmail calibrate prepare`, then /kb-calibrate to write {RESULT}.")
         summary["errors"] = 1
         return summary
-    changes, errors = _parse_result(ws, rp.read_text(encoding="utf-8"), log)
+    try:
+        changes, errors = _parse_result(ws, read_answer(rp), log)
+    except ValueError as e:
+        log(str(e))
+        errors = 1
     if errors:
         summary["errors"] = errors
         log(f"{errors} bad line(s): nothing changed. Fix {RESULT} and import again.")

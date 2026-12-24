@@ -55,7 +55,7 @@ falls back to the file name). It also reads older copy formats: `[10/27/2026 9:3
 In the meeting's **Recap** (or the chat's Files/Recordings), download the transcript as `.vtt` or
 `.docx` and drop it into `raw/inbox/`. Then run `kbmail raw import`. A `.vtt` becomes
 `raw/docs/<name>.md` with speakers and timestamps, and the wiki ingests it like any other source
-(`/kb-wiki-ingest`).
+(`/kb-wiki-ingest`). Next week's transcript with the same file name gets a file of its own.
 
 ## Files shared in chats
 

@@ -30,7 +30,7 @@ def _select_all(ws):
     kb.prepare_select(ws, log=quiet)
     for b in ws.load_json(kb.SELECT_BATCHES)["open"].values():
         lines = [json.dumps({"thread": t, "decision": "select", "title": "T", "messages": "all"}) for t in b["threads"]]
-        ws.path(b["result"]).write_text("\n".join(lines), encoding="utf-8")
+        ws.path(b["result"]).write_text("\n".join(lines), encoding="utf-8", newline="\n")
     kb.import_select(ws, log=quiet)
 
 
@@ -46,9 +46,11 @@ def populated(ws, mailbox, monkeypatch):
     _select_all(ws)
     kb.convert(ws, log=quiet)
     ws.path("raw/email/payments/x.md").parent.mkdir(parents=True, exist_ok=True)
-    ws.path("raw/email/payments/x.md").write_text("# Cut-over\nPlanned for 2026-11-15.\n", encoding="utf-8")
+    ws.path("raw/email/payments/x.md").write_text(
+        "# Cut-over\nPlanned for 2026-11-15.\n", encoding="utf-8", newline="\n"
+    )
     ws.path("raw/inbox/spec.pdf").write_bytes(b"%PDF-1.4")
-    ws.path("review/questions.yaml").write_text("- id: q0001\n  answer: ''\n", encoding="utf-8")
+    ws.path("review/questions.yaml").write_text("- id: q0001\n  answer: ''\n", encoding="utf-8", newline="\n")
     ws.path("state/msal_cache.bin").write_bytes(b"token")
     ws.path("drafts/2026-10-28_reply.md").write_text("draft", encoding="utf-8")
     wiki.mark(ws, [], all_queued=True, log=quiet)

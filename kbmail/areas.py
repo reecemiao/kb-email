@@ -19,12 +19,13 @@ from collections import Counter
 
 import yaml
 
+from kbmail.batches import read_answer
 from kbmail.history import History
 from kbmail.labels import NOISE, load_labels
 from kbmail.lock import workspace_lock
 from kbmail.noise import render_clean
 from kbmail.records import message_index, read_message, threads
-from kbmail.redact import redact
+from kbmail.redact import redact_for_copilot
 from kbmail.textutil import compact, now_iso
 from kbmail.workspace import CONFIG_NAME, OTHERS, Workspace
 
@@ -124,7 +125,7 @@ def discover(ws: Workspace, max_threads: int | None = None, preview: int | None 
         first, last = msgs[0].get("date", "")[:10], msgs[-1].get("date", "")[:10]
         when = first if first == last else f"{first}..{last}"
         you = f", you sent {sent}" if sent else ""
-        lines.append(f"### {tid} | {msgs[0].get('subject') or '(no subject)'}")
+        lines.append(f"### {tid} | {redact_for_copilot(ws, msgs[0].get('subject') or '(no subject)')}")
         lines.append(f"- {n} msg(s), {when}{you} | {who}{more}")
         text = ""
         for m in msgs:  # the first message with text of its own says what the thread is about
@@ -136,7 +137,7 @@ def discover(ws: Workspace, max_threads: int | None = None, preview: int | None 
             if text.strip():
                 break
         if text.strip():
-            lines.append("> " + redact(text)[0].replace("\n", " "))
+            lines.append("> " + redact_for_copilot(ws, text).replace("\n", " "))
         lines.append("")
         digest[tid] = n
     p = ws.path(DIGEST)
@@ -163,9 +164,14 @@ def import_proposals(ws: Workspace, log=print) -> dict:
     if not digest or not rp.exists():
         log(f"Nothing to import: run `kbmail areas discover`, then /kb-areas to write {RESULT}.")
         return summary
+    try:
+        lines = read_answer(rp).splitlines()
+    except ValueError as e:
+        log(str(e))
+        return {**summary, "errors": 1}
     current = {a["name"].lower() for a in configured_areas(ws)}
     proposals, seen = [], set()
-    for n, line in enumerate(rp.read_text(encoding="utf-8").splitlines(), 1):
+    for n, line in enumerate(lines, 1):
         line = line.strip().rstrip(",")
         if not line or line.startswith(("```", "//", "#")):
             continue

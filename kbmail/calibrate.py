@@ -27,7 +27,7 @@ from kbmail.batches import read_answer
 from kbmail.history import History
 from kbmail.labels import BATCHES, COPILOT, load_labels, save_labels
 from kbmail.noise import render_clean
-from kbmail.records import message_index, participants, read_message
+from kbmail.records import message_index, participants, read_body
 from kbmail.redact import redact_for_copilot
 from kbmail.textutil import compact, email_domain, now_iso, parse_dt, tokenize
 from kbmail.workspace import OTHERS, Workspace
@@ -137,7 +137,7 @@ def _matcher(keyword: str):
 def _seen_text(ws: Workspace, hist: History, rec: dict, labels: dict, chars: int) -> str:
     """Roughly what Copilot saw in the batch: subject, attachment names and the cleaned preview."""
     try:
-        _, body = read_message(ws, rec)
+        body = read_body(ws, rec)
     except FileNotFoundError:
         body = ""
     atts = " ".join(a.get("name", "") for a in rec.get("attachments") or [] if not a.get("inline"))

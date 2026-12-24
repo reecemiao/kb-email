@@ -11,7 +11,7 @@ differences between the harnesses are listed under [Copilot harness](#copilot-ha
 |---|---|---|
 | `AGENTS.md` | always-on instructions: folder contract, privacy, output formats, how to ask questions | cross-agent format, read by Local and Copilot harnesses |
 | `.github/skills/kb-*/SKILL.md` | one [agent skill](https://agentskills.io) per job, usable as `/kb-*` commands | the model also loads a skill on its own when the description matches the request |
-| `.github/skills/*/…` resources | `draft-template.md`, `rules-format.md` | loaded only when the skill reaches that step |
+| `.github/skills/*/…` resources | `draft-template.md` | loaded only when the skill reaches that step |
 | `.github/skills/kbmail-cli/` | CLI reference | `user-invocable: false`: hidden from `/`, loaded when the model needs a command |
 | `.github/agents/kb-librarian.agent.md` | **KB Librarian** custom agent | tools `read, edit, search, execute, todo, agent, askQuestions`, **no `web`**; handoff buttons (Local) for sync, wiki update, what needs a reply |
 | `.github/hooks/kbmail.json` | `sessionStart` hook → `kbmail hook session-start` | injects `kbmail status` (counts + ordered next actions, warnings about failed or stale exports first) as context; fails open. Not run by the Copilot harness yet, see [Copilot harness](#copilot-harness) |
@@ -101,7 +101,7 @@ Set `copilot.vision` in `kbmail.yaml` (or `KBMAIL_COPILOT__VISION`).
      for an LLM to use later than a picture. `kbmail svg2mermaid <file> [--digest]` runs the same
      converter on any file; exit code 3 means too complex.
 
-Threads wait in the format queue until all their images are described, skipped or converted, so the
+A thread gets its raw file only when all its images are described, skipped or converted, so the
 knowledge base never contains silent "[image]" holes.
 
 ## Permissions and privacy
@@ -114,8 +114,8 @@ knowledge base never contains silent "[image]" holes.
   hosts you list in `~/.kbmail/allowed_hosts.txt`. Copilot can edit the first file but not the second one without
   your approval. The server for `kbmail directory` and servers in network paths (`\\server\share`) have to be on the
   same list.
-* If your organization enables agent sandboxing, allow the workspace folder for terminal commands
-  (`kbmail` reads and writes only inside it, except for Outlook COM and the Teams Graph export).
+* If your organization enables agent sandboxing, allow the workspace folder for terminal commands. Outside
+  it, `kbmail` only uses Outlook, `~/.kbmail/`, files named in a command, and the hosts you allow.
 
 ## Model and context tips
 

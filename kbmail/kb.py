@@ -35,7 +35,7 @@ from kbmail.convert import session as convert_session
 from kbmail.history import History
 from kbmail.labels import load_labels
 from kbmail.noise import render_clean
-from kbmail.records import fmt_people, fmt_person, message_index, read_message, threads
+from kbmail.records import fmt_people, fmt_person, message_index, read_body, read_message, threads
 from kbmail.redact import redact, redact_for_copilot
 from kbmail.textutil import compact, dump_frontmatter, now_iso, parse_frontmatter, short_hash, slugify
 from kbmail.wiki import redact_sources
@@ -145,7 +145,7 @@ def prepare_select(ws: Workspace, batch_threads: int | None = None, log=print) -
             scope, seen = {m["id"] for m in msgs}, {}
             for m in msgs:
                 try:
-                    _, body = read_message(ws, m)
+                    body = read_body(ws, m)
                 except FileNotFoundError:
                     body = ""
                 text = render_clean(ws, hist, m, body, scope=scope, seen=seen)

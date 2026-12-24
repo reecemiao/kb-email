@@ -14,7 +14,7 @@ Design notes
   Outlook: an event that is no longer in the exported window (moved, cancelled,
   deleted) is removed.
 * New Outlook (the WebView-based "new Outlook for Windows") has no COM API.
-  Use classic Outlook, or the Graph route described in docs/teams.md.
+  Use classic Outlook, or import saved mail with `kbmail import-eml`.
 """
 
 from __future__ import annotations

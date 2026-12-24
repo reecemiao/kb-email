@@ -51,9 +51,8 @@ that lets delta runs continue on another machine:
 Ids are derived from the mail itself (Internet Message-ID, conversation, content hash), so these
 files line up again after a fresh export on another machine.
 
-Never pushed: `data/` (the raw mail export), `work/`, `.env`, `state/msal_cache.bin` (Teams sign-in
-token), `state/index.jsonl` and the other export-bound state, `raw/inbox/` originals, and image
-files extracted from mail.
+Never pushed: `data/` (the raw mail export), `work/`, `.env`, `state/index.jsonl` and the other
+export-bound state, `raw/inbox/` originals, and image files extracted from mail.
 
 The `.gitignore` and `.gitattributes` content between the `kbmail managed` markers is refreshed
 on upgrade. Put your own rules outside the markers. To keep the mail and chat source threads out of

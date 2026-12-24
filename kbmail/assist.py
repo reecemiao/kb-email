@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from kbmail.history import History, own_text, split
 from kbmail.labels import load_labels
-from kbmail.records import calendar_index, fmt_people, fmt_person, message_index, read_message, threads
+from kbmail.records import calendar_index, fmt_people, fmt_person, message_index, read_body, threads
 from kbmail.redact import redact_for_copilot
 from kbmail.textutil import BM25, compact, now_iso, parse_dt
 from kbmail.workspace import OTHERS, Workspace
@@ -35,7 +35,7 @@ def show(ws: Workspace, mid: str, thread: bool = False, full: bool = False) -> s
     scope, seen = ({m["id"] for m in msgs}, {}) if thread else (None, None)
     out = []
     for m in msgs:
-        _, body = read_message(ws, m)
+        body = read_body(ws, m)
         lab = labels.get(m["id"], {})
         out += [
             f"## {m['id']} ({m.get('date', '')[:16]}) thread {m.get('thread_id')}",
@@ -63,7 +63,7 @@ def mail_search(ws: Workspace, query: str, limit: int = 15, area: str | None = N
         if area and area not in labels.get(r["id"], {}).get("labels", []):
             continue
         try:
-            _, body = read_message(ws, r)
+            body = read_body(ws, r)
         except FileNotFoundError:
             body = ""
         docs[r["id"]] = (
@@ -104,7 +104,7 @@ def triage(ws: Workspace, days: int | None = None, log=print) -> dict:
         if lab.get("labels") == [OTHERS] and lab.get("status") in ("confirmed", "auto"):
             continue
         try:
-            _, body = read_message(ws, last)
+            body = read_body(ws, last)
         except FileNotFoundError:
             body = ""
         text = own_text(body)
@@ -191,7 +191,7 @@ def style_samples(ws: Workspace, n: int = 40, log=print) -> str:
     kept = 0
     for r in reversed(sent):
         try:
-            _, body = read_message(ws, r)
+            body = read_body(ws, r)
         except FileNotFoundError:
             continue
         text = own_text(body)

@@ -1,9 +1,9 @@
 """Text that carries no content: meeting notices without a comment, and boilerplate in messages.
 
 "Accepted: Weekly sync" or "Canceled: Weekly sync" with an empty body (or only a classification line
-such as INTERNAL, or only the meeting's join block) adds nothing to labeling, rules or the knowledge
-base. Who attends is in the calendar export (each attendee's `response`), and a cancelled meeting is
-simply missing from it. A notice with a comment ("Declined - on leave, please send the notes",
+such as INTERNAL, or only the meeting's join block) adds nothing to labeling or the knowledge base.
+Who attends is in the calendar export (each attendee's `response`), and a cancelled meeting is simply
+missing from it. A notice with a comment ("Declined - on leave, please send the notes",
 "Canceled - moving to next week") is kept like any other mail.
 
 `strip_boilerplate()` removes what repeats in every mail without saying anything: signature blocks

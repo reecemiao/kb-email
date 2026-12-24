@@ -54,17 +54,34 @@ def dump_frontmatter(meta: dict, body: str) -> str:
     return f"---\n{head}\n---\n\n{body.rstrip()}\n"
 
 
+class _Loader(yaml.SafeLoader):
+    """Reads an impossible date such as 2026-02-30 as text: one slip in a wiki page must not stop every command."""
+
+    def construct_date(self, node):
+        try:
+            return self.construct_yaml_timestamp(node)
+        except ValueError:
+            return node.value
+
+
+_Loader.add_constructor("tag:yaml.org,2002:timestamp", _Loader.construct_date)
+
+
+def body_of(text: str) -> str:
+    """A file's text without its front matter."""
+    m = FRONTMATTER_RE.match(text)
+    return text[m.end() :] if m else text
+
+
 def parse_frontmatter(text: str) -> tuple[dict, str]:
     m = FRONTMATTER_RE.match(text)
     if not m:
         return {}, text
     try:
-        meta = yaml.safe_load(m.group(1)) or {}
-    except yaml.YAMLError:
-        meta = {}
-    if not isinstance(meta, dict):
-        meta = {}
-    return meta, text[m.end() :]
+        meta = yaml.load(m.group(1), Loader=_Loader)
+    except (yaml.YAMLError, RecursionError):
+        meta = None
+    return meta if isinstance(meta, dict) else {}, text[m.end() :]
 
 
 # ---------------------------------------------------------------- names

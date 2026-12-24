@@ -53,6 +53,7 @@ def populated(ws, mailbox, monkeypatch):
     ws.path("review/questions.yaml").write_text("- id: q0001\n  answer: ''\n", encoding="utf-8", newline="\n")
     ws.path("state/msal_cache.bin").write_bytes(b"token")
     ws.path("drafts/2026-10-28_reply.md").write_text("draft", encoding="utf-8")
+    wiki.write_queue(ws, log=quiet)
     wiki.mark(ws, [], all_queued=True, log=quiet)
     gitops.setup(ws, log=quiet)
     return ws

@@ -1,29 +1,30 @@
 import pytest
 
+from kbmail.history import own_text
 from kbmail.records import message_index
 from kbmail.redact import redact
 from kbmail.teams import write_chat_day
-from kbmail.textutil import normalize_subject, strip_quoted, tokenize
+from kbmail.textutil import normalize_subject, tokenize
 from kbmail.workspace import init_workspace
 
 
-def test_strip_quoted():
+def test_own_text():
     en = "New text here.\n\nFrom: Bob <b@x.com>\nSent: Monday\nTo: me\n\nold text"
-    assert strip_quoted(en) == "New text here."
+    assert own_text(en) == "New text here."
     md = "Reply.\n\n**From:** Bob\n**Sent:** Monday\n\nold"
-    assert strip_quoted(md) == "Reply."
+    assert own_text(md) == "Reply."
     # a "From:" line that is not a reply header is kept
-    assert "From: the team" in strip_quoted("Hello\nFrom: the team, thanks for all\nbye")
+    assert "From: the team" in own_text("Hello\nFrom: the team, thanks for all\nbye")
 
 
 def test_tokenize():
     assert tokenize("The billing system migration v2.1") == ["billing", "system", "migration", "v2.1"]
 
 
-def test_strip_quoted_simplified_chinese():
+def test_own_text_simplified_chinese():
     zh = "Done.\n\n发件人\uff1a Wang Wei\n发送时间\uff1a 2026年10月1日 13:05\n收件人\uff1a Taro\n\nold text"
-    assert strip_quoted(zh) == "Done."
-    assert strip_quoted("OK\n\n2026年10月1日周四 13:05\uff0cWang Wei <w@x.com> 写道\uff1a\n> old") == "OK"
+    assert own_text(zh) == "Done."
+    assert own_text("OK\n\n2026年10月1日周四 13:05\uff0cWang Wei <w@x.com> 写道\uff1a\n> old") == "OK"
 
 
 def test_normalize_subject():
@@ -122,6 +123,6 @@ def test_eml_meeting_reply_without_comment_is_skipped(ws, tmp_path):
         m.set_content(text or "\n")
         m.add_alternative("BEGIN:VCALENDAR\nMETHOD:REPLY\nEND:VCALENDAR\n", subtype="calendar")
         (d / f"{n}.eml").write_bytes(bytes(m))
-    assert import_eml(ws, [str(d)], log=lambda *a: None) == 1
+    assert import_eml(ws, [str(d)], log=lambda *a: None)["imported"] == 1
     (rec,) = message_index(ws).all()
     assert rec["message_class"] == "IPM.Schedule.Meeting.Resp"

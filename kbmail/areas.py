@@ -13,7 +13,6 @@ Calibrating the descriptions and keywords of areas already picked is kbmail.cali
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections import Counter
 
@@ -27,7 +26,7 @@ from kbmail.noise import render_clean
 from kbmail.records import message_index, read_message, threads
 from kbmail.redact import redact_for_copilot
 from kbmail.textutil import compact, now_iso
-from kbmail.workspace import CONFIG_NAME, OTHERS, Workspace
+from kbmail.workspace import CONFIG_NAME, OTHERS, Workspace, write_file
 
 DIGEST = "work/areas/DISCOVER.md"
 RESULT = "work/areas/proposals.result.jsonl"
@@ -294,9 +293,7 @@ def write_areas(ws: Workspace, areas: list[dict], command: str) -> None:
     with workspace_lock(ws, command):
         p = ws.path(CONFIG_NAME)
         text = replace_areas_block(p.read_text(encoding="utf-8") if p.exists() else "", areas)
-        tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(text, encoding="utf-8", newline="\n")
-        os.replace(tmp, p)
+        write_file(p, text)
         ws._config = None
 
 

@@ -1,6 +1,6 @@
 """Teams chats without any API: pasted chat text, meeting transcripts."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -8,6 +8,7 @@ from kbmail import teams
 from kbmail.convert import file_to_markdown, vtt_to_markdown
 from kbmail.importers import import_eml
 from kbmail.records import message_index, read_message
+from kbmail.workspace import Workspace
 
 quiet = lambda *a, **k: None
 
@@ -203,3 +204,60 @@ def test_paste_reads_the_clipboard(ws, monkeypatch):
     monkeypatch.setattr(teams, "read_clipboard", lambda: "   ")
     with pytest.raises(RuntimeError, match="Ctrl\\+A"):
         teams.paste(ws, log=quiet)
+
+
+# ---------------------------------------------------------------- 5 November: 11/05 or 05/11
+
+COPIED = datetime(2026, 12, 25, 10, 0).astimezone()
+
+
+def _window(*stamps):
+    rows = [f"message {n} by Ken Ito\nKen Ito\n{ts}\nmessage {n}\n" for n, ts in enumerate(stamps)]
+    return "Ken Ito\nChat\nMessage List\n" + "\n".join(rows)
+
+
+def _import(ws, *stamps, later=0):
+    """Import a copy with these timestamps; returns the days that are stored, and the notes printed."""
+    lines = []
+    teams.import_chat_text(ws, _window(*stamps), COPIED + timedelta(hours=later), log=lines.append)
+    return sorted(r["date"][:16] for r in message_index(ws).all()), lines[1:]
+
+
+@pytest.mark.parametrize(
+    "stamps, days",
+    [
+        (["24/11 17:58"], ["2026-11-24T17:58"]),
+        (["24/11/2025 5:58 pm"], ["2025-11-24T17:58"]),
+        (["05/11 09:00", "24/11 17:58"], ["2026-11-05T09:00", "2026-11-24T17:58"]),  # 24/11 settles it for both
+        (["11/05 9:00 AM", "11/24 5:58 PM"], ["2026-11-05T09:00", "2026-11-24T17:58"]),
+        (["11/12 23:00", "Yesterday 09:05"], ["2026-12-11T23:00", "2026-12-24T09:05"]),  # no US English
+        (["12/11 11:00 PM"], ["2026-12-11T23:00"]),
+        (["29/02 10:00"], ["2024-02-29T10:00"]),
+    ],
+)
+def test_dates_with_the_day_first_and_importing_them_twice(ws, stamps, days):
+    assert _import(ws, *stamps)[0] == days
+    assert _import(ws, *stamps, later=3)[0] == days  # it used to be the time of the copy, so everything came twice
+
+
+def test_a_guessed_date_order_is_said_and_can_be_set(ws):
+    days, notes = _import(ws, "05/11 09:00")
+    assert days == ["2026-11-05T09:00"] and "read as 5 November" in notes[0]
+    assert "teams.day_first: false" in notes[0]
+    assert _import(ws, "24/11 09:00")[1] == [] == _import(ws, "11/11 09:00")[1]  # nothing to guess
+
+    p = ws.path("kbmail.yaml")
+    p.write_text(p.read_text(encoding="utf-8") + "teams:\n  day_first: false\n", encoding="utf-8")
+    days, notes = _import(Workspace(ws.root), "06/11 09:00")
+    assert "2026-06-11T09:00" in days and notes == []
+
+
+def test_other_date_forms_in_saved_copies():
+    def times(text):
+        return [m["time"][:16] for m in teams.parse_pasted_chat(text, COPIED)]
+
+    assert times("[24/11/2026 17:58] Ken: hi\n[25/11/2026 08:01] Mia: ho") == ["2026-11-24T17:58", "2026-11-25T08:01"]
+    assert times("Ken\n10月27日 下午 1:05\nhi") == ["2026-10-27T13:05"]
+    # Impossible dates are no timestamps: the lines belong to the message.
+    (m,) = teams.parse_pasted_chat("[11/24/2026 9:30 AM] Ken: Results\nScore\n45/60 10:00\nfine", COPIED)
+    assert m["text"] == "Results\nScore\n45/60 10:00\nfine"

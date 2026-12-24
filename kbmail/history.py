@@ -6,6 +6,7 @@ older message is not in the export ("FYI" + a forwarded mail from someone outsid
 keeping it everywhere repeats the same text in every reply. So:
 
 - `split()` cuts a body into its own text and the quoted messages (sender, date, recipients, text).
+  Quoted lines (`>`) that it can't attribute to a message, or that have answers between them, stay in the text.
 - `History` keeps a small fingerprint of every exported message (`state/history.json`) and checks
   whether a quoted message is one of them: same sender, a date that differs only by a time zone,
   and the exported message's text found inside the quote.
@@ -24,10 +25,10 @@ from datetime import UTC, datetime
 from kbmail.noise import strip_boilerplate, strip_join_blocks
 from kbmail.records import fmt_people, fmt_person, message_index, read_message
 from kbmail.textutil import normalize_subject, parse_dt, short_hash
-from kbmail.workspace import Workspace
+from kbmail.workspace import Workspace, WorkspaceError
 
 STATE = "state/history.json"
-_VERSION = 3  # 2: text without signatures and disclaimers; 3: cleanup keeps text around a footer
+_VERSION = 4  # 2: text without signatures and disclaimers; 3: cleanup keeps text around a footer; 4: `>` quotes
 
 # ---------------------------------------------------------------- parsing
 
@@ -50,21 +51,27 @@ _FIELD_RE = re.compile(
     re.I,
 )
 _INLINE_FIELD_RE = re.compile(
-    r"\s+(?=[*_]*(?:" + "|".join(_FIELDS[k] for k in ("sent", "to", "cc", "subject")) + rf")[*_]*\s*{_COLON})", re.I
+    r"(?<!\s)\s+(?=[*_]*(?:" + "|".join(_FIELDS[k] for k in ("sent", "to", "cc", "subject")) + rf")[*_]*\s*{_COLON})",
+    re.I,
 )
 _SEPARATOR_RE = re.compile(
     r"^[\s>*_]*(?:-{2,}\s*(?:original message|forwarded message|original appointment|"
     r"原始邮件|转发的邮件|原始约会)\s*-{2,}|_{20,})\s*$",
     re.I,
 )
-# "On ... wrote:", and Gmail's dated forms: "2026-07-30 15:48 Dan <d@x> wrote:",
-# "2026年7月30日周四 15:48, Dan <d@x> 写道:" (often with the full-width comma and colon).
+# "On ... wrote:", and the dated forms of Gmail and Apple Mail: "2026-07-30 15:48 Dan <d@x> wrote:",
+# "2026年7月30日周四 15:48, Dan <d@x> 写道:", "Dan <d@x> 于2026年7月30日周四 15:48写道:", "在 2026年7月30日, 15:48, Dan
+# <d@x> 写道:" (often with the full-width comma and colon).
 _DAY = r"\d{4}[年/-]\d{1,2}[月/-]\d{1,2}"
+_ADDRESS = r"<[^<>]{1,200}@[^<>]{1,200}>"
 _WROTE_RE = re.compile(
-    rf"^[\s>*_]*(?:on .{{4,200}}wrote:|{_DAY}.{{0,80}}(?:wrote|写道){_COLON}?|"
-    rf"{_DAY}.{{0,80}}<[^>]+@[^>]+>\s*{_COLON})\s*$",
+    rf"^[\s>*_]*(?:on .{{4,200}}wrote:|(?:在\s*)?{_DAY}.{{0,80}}(?:wrote|写道){_COLON}?|"
+    rf"{_DAY}.{{0,80}}{_ADDRESS}\s*{_COLON}|.{{0,100}}{_ADDRESS}\s*于\s*{_DAY}.{{0,40}}写道{_COLON}?)\s*$",
     re.I,
 )
+# Mail programs wrap such a line at about 78 characters. The first part has the time, or in the 于 form the address.
+_WROTE_START_RE = re.compile(rf"^(?:[\s>*_]*(?:on\s|在|{_DAY}).*\d:\d\d|[^<]*<)", re.I)
+_MARKS_RE = re.compile(r"(?:\s*>)*")
 EMAIL_RE = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 
 
@@ -150,46 +157,108 @@ def _wrote_header(line: str) -> dict:
     return {"from": "", "sender": {"name": name, "email": p["email"]}, "sent": line}
 
 
+def _header(lines: list[str], i: int) -> tuple[dict, int] | None:
+    """The header of a quoted message that starts at line i, and the line after it."""
+    line = lines[i]
+    if _SEPARATOR_RE.match(line):  # a separator without a header we can read still starts a quote
+        return _parse_header(lines, i + 1) or ({"from": ""}, i + 1)
+    if (m := _FIELD_RE.match(line)) and m.group("from"):
+        return _parse_header(lines, i)
+    if _WROTE_RE.match(line):
+        return _wrote_header(line), i + 1
+    if _WROTE_START_RE.match(line):
+        for j in range(i + 1, min(i + 3, len(lines))):
+            more = lines[j][_MARKS_RE.match(lines[j]).end() :].strip()
+            if not more:
+                break
+            line = line.rstrip() + ("" if line.rstrip().endswith("<") else " ") + more
+            if _WROTE_RE.match(line):
+                return _wrote_header(line), j + 1
+    return None
+
+
+def _level(line: str) -> int:
+    """How deep a line is quoted: the number of `>` in front of it."""
+    return _MARKS_RE.match(line).group().count(">")
+
+
+def _blank(line: str) -> bool:
+    return not line.replace(">", "").strip()
+
+
+def _unquote(line: str, level: int) -> str:
+    return re.sub(rf"^(?:\s*>){{0,{level}}} ?", "", line) if level else line
+
+
+def _read(lines: list[str], level: int = 0) -> tuple[list[str], list[tuple[dict, list[str]]]]:
+    """What the author at one quoting level wrote, and the messages quoted there as (header, lines), newest first.
+
+    A quote that is marked with `>` ends where the marks end: what follows is the author's answer. One without marks
+    (Outlook) runs to the end. Lines with answers between them stay where they are, marks included."""
+    own: list[str] = []
+    segs: list[tuple[dict, list[str]]] = []
+    text = own  # where the lines of this level go: to the author, or to the last quote without marks
+    i = 0
+    while i < len(lines):
+        marked = _level(lines[i]) > level
+        hdr = None if marked else _header(lines, i)
+        if not marked and not hdr:
+            text.append(_unquote(lines[i], level))
+            i += 1
+            continue
+        header, start = hdr or ({}, i)
+        end = start  # of the marked lines
+        for j in range(start, len(lines)):
+            if _level(lines[j]) > level:
+                end = j + 1
+            elif not _blank(lines[j]):
+                break
+        if end == start:
+            text = []
+            segs.append((header, text))
+            i = start
+            continue
+        stop = end
+        if hdr:  # up to the next header: more marked lines mean that there are answers in between
+            while stop < len(lines) and (_level(lines[stop]) > level or not _header(lines, stop)):
+                stop += 1
+            in_place = any(_level(ln) > level for ln in lines[end:stop])
+        else:  # nobody says whose text it is; at the end of a mail it is the mail that was answered
+            in_place = level > 0 or not all(map(_blank, lines[end:]))
+        if in_place or level >= 20:
+            text += [_unquote(ln, level) for ln in lines[i:stop]]
+            i = stop
+            continue
+        author, inner = _read(lines[start:end], min(n for ln in lines[start:end] if (n := _level(ln)) > level))
+        segs += [(header, author), *inner]
+        i = end
+    return own, segs
+
+
 def split(body: str) -> tuple[str, list[Segment]]:
-    """Own text of a message and the quoted messages below it (newest first)."""
+    """Own text of a message and the messages quoted in it (newest first)."""
     if not body:
         return "", []
     lines: list[str] = []
     for ln in body.replace("\r\n", "\n").split("\n"):
         lines.extend(_split_inline_header(ln))
-    starts: list[tuple[int, int, dict]] = []  # (first line, first body line, header)
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        hdr = None
-        if _SEPARATOR_RE.match(line):  # a separator without a header we can read still starts a quote
-            hdr = _parse_header(lines, i + 1) or ({"from": ""}, i + 1)
-        elif _FIELD_RE.match(line) and _FIELD_RE.match(line).group("from"):
-            hdr = _parse_header(lines, i)
-        elif _WROTE_RE.match(line):
-            hdr = (_wrote_header(line), i + 1)
-        if hdr:
-            starts.append((i, hdr[1], hdr[0]))
-            i = max(hdr[1], i + 1)
-            continue
-        i += 1
-    own_end = starts[0][0] if starts else len(lines)
-    own = [ln for ln in lines[:own_end] if not ln.lstrip().startswith(">")]
-    segs = []
-    for n, (_, body_start, hdr) in enumerate(starts):
-        end = starts[n + 1][0] if n + 1 < len(starts) else len(lines)
-        text = "\n".join(re.sub(r"^(\s*>)+ ?", "", ln) for ln in lines[body_start:end])
-        segs.append(
-            Segment(
-                sender=hdr.get("sender") or _person(hdr.get("from", "")),
-                sent=hdr.get("sent", ""),
-                to=_people(hdr.get("to", "")),
-                cc=_people(hdr.get("cc", "")),
-                subject=re.sub(r"[*_\\]+", "", hdr.get("subject", "")).strip(),
-                text=_tidy(text),
-            )
+    own, segs = _read(lines)
+    return _tidy("\n".join(own)), [
+        Segment(
+            sender=hdr.get("sender") or _person(hdr.get("from", "")),
+            sent=hdr.get("sent", ""),
+            to=_people(hdr.get("to", "")),
+            cc=_people(hdr.get("cc", "")),
+            subject=re.sub(r"[*_\\]+", "", hdr.get("subject", "")).strip(),
+            text=_tidy("\n".join(text)),
         )
-    return _tidy("\n".join(own)), segs
+        for hdr, text in segs
+    ]
+
+
+def own_text(body: str) -> str:
+    """Only what the sender wrote: no quoted messages, and no quoted lines between the answers either."""
+    return _tidy("\n".join(ln for ln in split(body)[0].split("\n") if not _level(ln)))
 
 
 def _tidy(text: str) -> str:
@@ -336,7 +405,10 @@ class History:
                 self.by_name.setdefault(name_key(frm["name"]), []).append(mid)
             self.by_subject.setdefault(normalize_subject(rec.get("subject", "")), []).append(mid)
         if changed and save:
-            ws.save_json(STATE, {"v": _VERSION, "messages": self.fps})
+            try:
+                ws.save_json(STATE, {"v": _VERSION, "messages": self.fps})
+            except (OSError, WorkspaceError):
+                pass  # it only saves time: `kbmail mail` and `kbmail show` must not fail because of it
 
     @classmethod
     def of(cls, ws: Workspace) -> History:
@@ -363,7 +435,10 @@ class History:
         dates = seg.dates
         email, key = (seg.sender.get("email") or "").lower(), name_key(seg.sender.get("name", ""))
         by_sender = set(self.by_email.get(email, [])) | (set(self.by_name.get(key, [])) if key else set())
-        others = set(self.by_subject.get(normalize_subject(seg.subject), [])) - by_sender if seg.subject else set()
+        subject = seg.subject
+        if not (email or key or seg.sent) and exclude:  # a quote without a header: of a mail in the same conversation
+            subject = (self.index.get(exclude) or {}).get("subject", "")
+        others = set(self.by_subject.get(normalize_subject(subject), [])) - by_sender if subject else set()
         best = None
         for mid in sorted(by_sender | others, key=lambda m: self.index.get(m).get("date", ""), reverse=True):
             if mid == exclude or (scope is not None and mid not in scope):
@@ -399,7 +474,7 @@ class History:
         if added and pointers:
             out.append(f"[added to the conversation here: {fmt_people(added, 8)}]")
         for seg in segs:
-            head = " | ".join(x for x in (fmt_person(seg.sender), seg.sent, seg.subject) if x)
+            head = " | ".join(x for x in (fmt_person(seg.sender), seg.sent, seg.subject) if x) or "unknown sender"
             mid = self.match(seg, exclude=rec.get("id"), scope=scope)
             if mid:
                 if pointers:

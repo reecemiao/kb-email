@@ -38,6 +38,10 @@ What it does with the copied text:
 - **Times:** `11/24 5:58 PM`, `Yesterday 9:05 AM`, `Monday 3:15 PM` and `4:40 PM` (today) are all
   understood, counted back from the day of the copy. A date without a year is never in the
   future, so `12/30` copied in January is last year's.
+- **Day and month:** `24/11 17:58` has the day first, and so have all dates of that copy. When a copy
+  only has dates like `05/11`, kbmail guesses by the clock (US English writes `5:58 PM` and puts the
+  month first) and says how it read them. If that is wrong, set `teams.day_first: true` (or `false`)
+  in `kbmail.yaml` and import the chat again.
 - **No duplicates:** a message counts as already imported when the same person wrote the same
   text in the same minute. Copying a chat again adds only the new messages. Duplicates already
   stored, for example from an earlier copy under a different id, are removed when that day is

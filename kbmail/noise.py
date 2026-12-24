@@ -389,7 +389,8 @@ def strip_boilerplate(text: str, extra_patterns=(), boilerplate_lines=()) -> str
     """Text without signatures, disclaimers, meeting-join blocks and classification lines.
 
     Works on the output of History.render(): each part between the quoted-message marker lines is
-    cleaned on its own, so a quoted message loses its signature too and markers are never touched.
+    cleaned on its own, so a quoted message loses its signature too and markers are never touched. So is each
+    group of quoted lines (`>`) with answers between them: an answer below somebody's sign-off is no signature.
     `extra_patterns`: regexes; a paragraph matching one is dropped. `boilerplate_lines`: regexes for
     whole lines to drop (`outlook.boilerplate_lines`)."""
     if not text:
@@ -397,11 +398,16 @@ def strip_boilerplate(text: str, extra_patterns=(), boilerplate_lines=()) -> str
     extra = _compile(tuple(extra_patterns or ()))
     whole = _compile(tuple(boilerplate_lines or ()))
     parts: list[list[str]] = [[]]
+    in_quote = False
     for ln in text.split("\n"):
         if _MARKER_RE.match(ln.strip()):
             parts += [[ln], []]
-        else:
-            parts[-1].append(ln)
+            in_quote = False
+            continue
+        if ln.strip() and ln.lstrip().startswith(">") != in_quote:
+            in_quote = not in_quote
+            parts.append([])
+        parts[-1].append(ln)
     out: list[str] = []
     for part in parts:
         if len(part) == 1 and _MARKER_RE.match(part[0].strip()):

@@ -2,12 +2,15 @@
 
 from datetime import UTC, datetime, timedelta
 
-from kbmail import history, kb
+import pytest
+
+from kbmail import assist, history, kb
 from kbmail.cli import main
-from kbmail.history import History, parse_loose_dt, split
+from kbmail.history import History, own_text, parse_loose_dt, split
 from kbmail.importers import import_eml
 from kbmail.labels import interactive_review, load_labels, prepare_batches, save_labels, set_label
-from kbmail.records import message_index
+from kbmail.noise import render_clean, strip_boilerplate
+from kbmail.records import message_index, read_message
 from tests.conftest import make_eml
 
 quiet = lambda *a, **k: None
@@ -136,7 +139,7 @@ def test_split_formats_and_dates():
     )
     assert own == "Reply." and segs[0].sender["email"] == "b@x.com" and segs[0].subject == "hi"
     own, segs = split("ok\n\nOn Thu, Jul 30, 2026 at 3:48 PM Dan <dan@x.com> wrote:\n> line1\n>> deeper\n")
-    assert own == "ok" and segs[0].text == "line1\ndeeper" and segs[0].dates == [datetime(2026, 7, 30, 15, 48)]
+    assert own == "ok" and segs[0].text == "line1\n> deeper" and segs[0].dates == [datetime(2026, 7, 30, 15, 48)]
     own, segs = split(
         "Got it.\n\nFrom: Sato <sato@x.example>\nSent: Thursday, October 1, 2026 1:05 PM\nTo: Taro\n"
         "Subject: plan\n\nbody"
@@ -194,3 +197,107 @@ def test_split_simplified_chinese_formats():
     assert parse_loose_dt("2026年7月30日 星期四 下午3:48") == [datetime(2026, 7, 30, 15, 48)]
     assert parse_loose_dt("2026年7月30日(周四) 上午9:05") == [datetime(2026, 7, 30, 9, 5)]
     assert parse_loose_dt("2026年7月30日 15:48") == [datetime(2026, 7, 30, 15, 48)]
+
+
+# ---------------------------------------------------------------- text quoted with ">"
+
+ASKED = (
+    "Hi Ken,\n\nCould you send the price for 500 units of the new terminal? We need it for the budget round.\n\n"
+    "Who signs the contract on your side?\n\nBest regards,\nDan"
+)
+ADDRESS = "dan.smith@subsidiary.contoso-group.com"
+HEADERS = {
+    "one line": f"On Thu, Jul 30, 2026 at 3:48 PM Dan Smith <{ADDRESS}> wrote:",
+    "wrapped": f"On Thu, Jul 30, 2026 at 3:48 PM Dan Smith <{ADDRESS}>\nwrote:",
+    "wrapped address": f"On Thu, 30 Jul 2026 at 15:48, Dan Smith <\n{ADDRESS}> wrote:",
+    "wrapped twice": f"On Thu, Jul 30, 2026 at 3:48 PM 'Dan Smith (Payments)' via\nTerminals <{ADDRESS}>\nwrote:",
+    "Chinese Gmail": f"Dan Smith <{ADDRESS}> 于2026年7月30日周四 15:48写道\uff1a",
+    "Chinese Gmail, wrapped": f"Dan Smith <{ADDRESS}>\n于2026年7月30日周四 15:48写道\uff1a",
+    "Chinese Apple Mail": f"在 2026年7月30日\uff0c15:48\uff0cDan Smith <{ADDRESS}> 写道\uff1a",
+}
+
+
+def _quoted(text, marks="> "):
+    return "\n".join((marks + ln).rstrip() for ln in text.split("\n"))
+
+
+@pytest.mark.parametrize("header", HEADERS.values(), ids=HEADERS)
+def test_a_quote_is_read_whether_the_answer_is_above_or_below(header):
+    quote = f"{header}\n\n{_quoted(ASKED)}"
+    for body in (f"40 EUR.\n\n{quote}", f"{quote}\n\n40 EUR."):
+        own, (seg,) = split(body)
+        assert own == "40 EUR." and seg.text == ASKED
+        assert seg.sender["email"] == ADDRESS and seg.dates == [datetime(2026, 7, 30, 15, 48)]
+
+
+def test_answers_between_quoted_lines_stay_where_they_are():
+    body = f"{HEADERS['wrapped']}\n\n> What does it cost?\n\n40 EUR.\n\n> Who signs?\n>\n> Best regards,\n> Dan\n\nMia."
+    own, segs = split(body)
+    assert own == body and segs == []
+    assert own_text(body).endswith("40 EUR.\n\nMia.") and ">" not in own_text(body).split("wrote:")[1]
+    assert strip_boilerplate(own).endswith("> Dan\n\nMia.")  # an answer below a sign-off is no signature
+
+
+def test_quoted_lines_without_a_known_header():
+    german = f"Am Do., 30. Juli 2026 um 15:48 Uhr schrieb Dan Smith <{ADDRESS}>:"
+    own, (seg,) = split(f"40 EUR.\n\n{german}\n\n{_quoted(ASKED)}\n")
+    assert own == f"40 EUR.\n\n{german}" and seg.text == ASKED and seg.sender == {"name": "", "email": ""}
+    assert split("> 5% of the calls fail\nis the limit.") == ("> 5% of the calls fail\nis the limit.", [])
+
+
+def test_no_line_of_a_mail_gets_lost():
+    """Every way to put answers around and between quotes of quotes, with every header."""
+    heads = [*HEADERS.values(), "-----Original Message-----", "Dan schrieb:", ""]
+    layouts = ["{own}\n{head}\n{quote}", "{head}\n{quote}\n{own}", "{head}\n{quote}\n{own}\n{quote2}\n{own2}"]
+    for outer in heads:
+        for inner in heads:
+            for a in layouts:
+                for b in layouts:
+                    deep = b.format(own="own1x", own2="own2x", head=inner, quote="> q1x\n>\n> q2x", quote2="> q3x")
+                    body = a.format(
+                        own="own3x", own2="own4x", head=outer, quote=_quoted(deep), quote2=_quoted("q4x\nq5x")
+                    )
+                    own, segs = split(body)
+                    text = "\n".join([own, *(s.text for s in segs)])
+                    words = [w for w in body.split() if w.endswith("x")]
+                    assert [text.count(w) for w in words] == [1] * len(words), body
+
+
+@pytest.mark.parametrize("exported", [True, False])
+def test_an_answer_below_the_quote_reaches_copilot(ws, tmp_path, exported):
+    sent = datetime(2026, 7, 30, 15, 48).astimezone()
+    if exported:
+        make_eml(tmp_path / "0.eml", subject="Price", frm=f"Dan <{ADDRESS}>", to=["ken@x.com"], date=sent, body=ASKED)
+    for n, body in enumerate(
+        [f"{HEADERS['wrapped']}\n\n{_quoted(ASKED)}\n\n40 EUR, Mia signs.", f"40 EUR, Mia signs.\n\n{_quoted(ASKED)}"],
+        1,
+    ):
+        frm, date = "Ken <ken@x.com>", sent + timedelta(hours=n)
+        make_eml(tmp_path / f"{n}.eml", subject="Re: Price", frm=frm, to=["taro@contoso.com"], date=date, body=body)
+    import_eml(ws, [str(tmp_path)], log=quiet)
+    hist = History.of(ws)
+    for rec in message_index(ws).all()[-2:]:
+        text = render_clean(ws, hist, rec, read_message(ws, rec)[1])
+        assert text.startswith("40 EUR, Mia signs.")
+        assert ("exported separately" in text, "Could you send the price" in text) == (exported, not exported)
+
+
+def test_triage_and_writing_samples_use_only_my_own_text(ws, tmp_path):
+    now = datetime.now().astimezone()
+    below = f"{HEADERS['wrapped']}\n\n{_quoted(ASKED)}\n\nWe can do 40 EUR per unit. Could you confirm by Friday?"
+    make_eml(
+        tmp_path / "1.eml", subject="Re: Price", frm="Ken <ken@x.com>", to=["taro@contoso.com"], date=now, body=below
+    )
+    make_eml(
+        tmp_path / "2.eml", subject="Re: Offer", frm="Taro <taro@contoso.com>", to=["ken@x.com"], date=now, body=below
+    )
+    forward = "---------- Forwarded message ---------\nFrom: Dan <dan@x.com>\nDate: x\nTo: Ken\n\nPlease approve it."
+    make_eml(
+        tmp_path / "3.eml", subject="Fwd: Visa", frm="Ken <ken@x.com>", to=["taro@contoso.com"], date=now, body=forward
+    )
+    import_eml(ws, [str(tmp_path)], log=quiet)
+    items = {d["subject"]: d for d in assist.triage(ws, log=quiet)["need_reply"]}
+    assert "We can do 40 EUR" in items["Re: Price"]["excerpt"] and "Could you send" not in items["Re: Price"]["excerpt"]
+    assert items["Fwd: Visa"]["excerpt"] == "Please approve it."  # forwarded without a comment
+    samples = ws.path(assist.style_samples(ws, log=quiet)).read_text(encoding="utf-8")
+    assert "We can do 40 EUR" in samples and "Could you send" not in samples

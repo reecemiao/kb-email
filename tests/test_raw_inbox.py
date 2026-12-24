@@ -26,6 +26,7 @@ def _originals(ws):
 def test_an_imported_document_is_not_imported_again(ws):
     _drop(ws, "spec.txt", "Retry budget is three attempts.")
     assert wiki.raw_import(ws, log=quiet) == 1
+    wiki.write_queue(ws, log=quiet)
     wiki.mark(ws, [], all_queued=True, log=quiet)
     before = _docs(ws)
     assert wiki.raw_import(ws, log=quiet) == 0  # every `kbmail sync` runs this
@@ -49,6 +50,7 @@ def test_a_new_version_replaces_the_document_and_the_wiki_gets_a_diff(ws):
     lines = [f"Rule {i}: keep it." for i in range(10)]
     _drop(ws, "Policy.md", "\n".join(lines))
     wiki.raw_import(ws, log=quiet)
+    wiki.write_queue(ws, log=quiet)
     wiki.mark(ws, [], all_queued=True, log=quiet)
     out = []
     _drop(ws, "Policy.md", "\n".join([*lines[:9], "Rule 9: changed in March."]))

@@ -23,7 +23,9 @@
 It is overlaid by `kbmail.yaml` (and `config/directory.yaml` for `directory.*`), then real `KBMAIL_*`
 environment variables, and finally CLI flags (`Workspace.opt`). Variable names map nested keys with a
 double underscore (`outlook.include_subfolders` → `KBMAIL_OUTLOOK__INCLUDE_SUBFOLDERS`). Values are
-coerced to the default's type. `.env` files are not read; a leftover one that still sets `KBMAIL_*`
+coerced to the default's type, those in the files as well (`read_settings`): a single value becomes a list where a list
+is expected, a value that can't be meant is an error, and a name that isn't in `DEFAULT_CONFIG` a warning. Sections
+whose keys the user makes up (`directory.fields`, `views`, ...) are listed in `_OWN_NAMES`. `.env` files are not read; a leftover one that still sets `KBMAIL_*`
 variables triggers a warning. `KBMAIL_WORKSPACE` selects the workspace like `--workspace`.
 
 ## Workspace layout
@@ -64,6 +66,7 @@ work/                       generated queues for Copilot
   kb_select/batch_NNN.md (+ .result.jsonl)
   convert/<thread>/thread.src.md, thread.md
   wiki/QUEUE.md, LINT.md
+  wiki/queues.json          file versions listed by the last queues, for `kbmail wiki mark --queue <id>`
   people/PEOPLE_DIGEST.md, triage/TRIAGE.md, style/SAMPLES.md
 review/                     things for the human
   labels_review.csv         optional Excel review
@@ -107,8 +110,13 @@ README.md                   workspace guide, incl. version control (what is trac
   `PR_SENDER_SMTP_ADDRESS` / `GetExchangeUser()`.
 * HTML bodies are saved (`body.html`), so tables and inline images (`cid:`) survive conversion.
   Inline images are matched to attachments by Content-ID.
-* Calendar uses `IncludeRecurrences` + `Restrict` (required for recurring series), with a DASL fallback
-  and a Python range check. Teams / Zoom / Webex join blocks are removed from agendas (see below).
+* Calendar uses `IncludeRecurrences` + `Restrict` (required for recurring series). `Restrict` takes dates as text and
+  reads 01/02/2027 as 1 February with many regional settings, so its range starts and ends on a day after the 12th;
+  the exact range is checked in Python, and if `Restrict` fails, all events are walked. Teams / Zoom / Webex join
+  blocks are removed from agendas (see below).
+* `data/calendar` mirrors Outlook. An event's id includes its start, so a moved meeting is a new event. Events in the
+  exported window that Outlook doesn't have any more, or shows as cancelled, are removed. That only happens when
+  the whole window could be read.
 * Defaults: Inbox + Sent Items, no subfolders. `--include-subfolders`, `--all-folders` (every mail
   folder in the default store with its subfolders, except Deleted/Junk/Outbox/Drafts/Sync Issues), `--folder` (repeatable;
   `inbox`, `sent`, `Inbox/Sub/Folder`, or `\\Store Name\Folder`), `outlook.extra_folders` for archives.
@@ -195,7 +203,11 @@ disclaimer needs two phrases of a legal footer: "please treat this email as conf
 `From/Sent/To/Cc/Subject` blocks (English or Simplified Chinese clients:
 `发件人/发送时间/收件人/抄送/主题`, with `:` or the full-width `：`; also on one line, as HTML mail
 renders them), `-----Original Message-----` / `-----原始邮件-----`, and `On ... wrote:` /
-`... 写道:` with `>` quoting. For each quoted message it checks whether that message is exported on its own. A match needs three things:
+`... 写道:`, also when the mail program has wrapped that line. A quote marked with `>` ends where the marks end, so an
+answer below it is the sender's own text. Answers between quoted lines stay where they are, together with these
+lines, and so does quoted text that no known header introduces.
+
+For each quoted message it checks whether that message is exported on its own. A match needs three things:
 - **sender:** the same e-mail address, or the same name in any order ("MORGAN, Alex" = "Alex MORGAN");
 - **time:** the quoted time ("30 July 2026 15:48", "Thursday, July 30, 2026 3:48 PM",
   "2026年7月30日 星期四 下午3:48") is the exported
@@ -260,7 +272,9 @@ crash loses at most the thread in progress.
 matter with `confidence`, `decay`, `last_confirmed`, `sources`, typed `relations`, claim-level
 citations, supersession instead of overwrite, and the ingest/query/lint operations. kbmail provides:
 
-* **delta ingest queue** with diffs (manifest + snapshots)
+* **delta ingest queue** with diffs (manifest + snapshots). A queue has an id, and `kbmail wiki mark --queue <id>` only
+  marks files that are still as that queue listed them. A sync may write new files and a new queue while Copilot
+  works through the old one; without the id they would count as ingested although nobody has read them.
 * **lint**: required front matter, broken links/relations, missing sources, orphans, pages missing
   from the index, supersession without `superseded_by`, and **stale pages**.
   Effective confidence = `confidence × 0.5^(age / half-life)` with half-lives per `decay` class
@@ -289,7 +303,8 @@ place to add one (e.g. a local sentence-transformers index) if the wiki grows pa
   when the last mail export is
   older than `sync.warn_after_days`. "Outlook not available" (not Windows) is not a failure.
 * JSON and YAML state is written to a temporary file and renamed, so a crash never leaves a
-  half-written file.
+  half-written file. Windows refuses that while a virus scanner, a backup client or another kbmail
+  command has the file open; kbmail then tries again for about five seconds, for reading as well.
 
 ## Privacy
 

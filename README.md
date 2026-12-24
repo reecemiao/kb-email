@@ -194,8 +194,10 @@ sync:
 `kbmail config show [prefix]` prints every setting with its effective value, where it came from
 and its variable name. Environment values are parsed by the default's type: booleans take
 `true`/`false`, lists are comma-separated (`a,b`) or YAML (`[a, b]`), and an empty value counts as
-not set. Unknown `KBMAIL_*` names print a warning, and invalid values stop the command with the
-variable's name. `KBMAIL_WORKSPACE=C:\kb` lets you run kbmail from any folder.
+not set. Names kbmail doesn't know print a warning, in `kbmail.yaml` with the likely spelling, and
+values it can't use stop the command with the setting's name. In `kbmail.yaml`, too, a list can be
+written without brackets: `emails: a@contoso.com, b@contoso.com`. `KBMAIL_WORKSPACE=C:\kb` lets you
+run kbmail from any folder.
 
 kbmail does not read `.env` files. If an older workspace still has one that sets `KBMAIL_*`
 variables, kbmail warns and you can move those settings into `kbmail.yaml`.
@@ -290,7 +292,8 @@ and GPT-6 Astra 10×.
 * **(a) mail export:** each folder keeps a watermark (newest `ReceivedTime`) in
   `state/export_state.json`. The next export starts at the watermark minus `overlap_hours` and
   de-duplicates by Internet Message-ID against `state/index.jsonl`. Calendar re-scans from the last
-  run (meetings get edited), and future events are always re-scanned.
+  run (meetings get edited), and future events are always re-scanned. A meeting that was moved or cancelled
+  in these days is removed; `kbmail export --calendar-only --days 90` does the same for the last 90 days.
 * Copilot labels all new mail (`/kb-label`); there are no keyword rules. The one shortcut: a reply in
   a mail thread whose confirmed labels all agree gets those labels (`labeling.inherit_thread`), and
   follows if you change them later. Only new proposals appear in `kbmail review`. Spot-check thread
@@ -322,7 +325,8 @@ and GPT-6 Astra 10×.
 * **(c) wiki:** `state/wiki_manifest.json` stores the sha256 of every raw file at ingest time, and
   `state/wiki_snapshots/` keeps a copy. `kbmail wiki queue` lists new, changed and deleted raw files;
   a changed file comes **with a unified diff**, so Copilot integrates only what changed.
-  `kbmail wiki mark` records the ingest (audit trail in `state/wiki_audit.jsonl` + `wiki/log.md`).
+  `kbmail wiki mark` records the ingest (audit trail in `state/wiki_audit.jsonl` + `wiki/log.md`), and only of
+  the versions that were in the queue Copilot worked through: what comes in meanwhile stays queued.
 
 Schedule the deterministic part daily with Windows Task Scheduler (Outlook COM needs your logged-in
 session, so choose "Run only when user is logged on"):

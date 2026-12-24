@@ -121,26 +121,12 @@ _BRACKET_HEADER = re.compile(r"^\[(?P<ts>[^\]]{3,40})\]\s*(?P<name>[^:\n\]]{1,80
 _TS_LINE = re.compile(
     r"^\s*(?:(?:\d{4}[/.-]|\d{4}年)?\d{1,2}[/.月-]\d{1,4}日?(?:[/.-]\d{2,4})?,?\s+)?\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AaPp]\.?[Mm]\.?)?\s*$"
 )
-_TS_FORMATS = [
-    "%m/%d/%Y %I:%M %p",
-    "%m/%d/%Y %H:%M",
-    "%m/%d/%y %I:%M %p",
-    "%m/%d/%y %H:%M",
-    "%Y/%m/%d %H:%M",
-    "%Y-%m-%d %H:%M",
-    "%Y年%m月%d日 %H:%M",
-    "%d.%m.%Y %H:%M",
-    "%m/%d %I:%M %p",
-    "%m/%d %H:%M",
-    "%I:%M %p",
-    "%H:%M",
-    "%m/%d/%Y, %I:%M %p",
-    "%m/%d/%Y %I:%M:%S %p",
-    "%Y/%m/%d %H:%M:%S",
-    "%Y/%m/%d %I:%M %p",
-    "%Y-%m-%d %I:%M %p",
-    "%Y年%m月%d日 %I:%M %p",
-]
+# Any date with "/", "-", "." or 年月日 between its numbers, and a time.
+_STAMP_RE = re.compile(
+    r"(?:(?P<date>\d{1,4}[/.年月-]\d{1,2}(?:[/.月-]\d{1,4})?)日?,?\s+)?"
+    r"(?P<h>\d{1,2}):(?P<min>\d{2})(?::(?P<s>\d{2}))?\s*(?:(?P<half>[ap])\.?m\.?)?",
+    re.I,
+)
 
 
 def _norm_ts(text: str) -> str:
@@ -157,9 +143,10 @@ _WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
 _RELATIVE = re.compile(r"(?i)^(today|yesterday|" + "|".join(_WEEKDAYS) + r")\s+(.+)$")
 
 
-def _parse_ts(text: str, fallback: datetime) -> datetime:
-    """A Teams timestamp. Without a year it is the latest such date not after `fallback`;
-    'Yesterday 9:05 AM' and 'Monday 3:15 PM' count back from `fallback`."""
+def _parse_ts(text: str, fallback: datetime, day_first: bool = False) -> datetime | None:
+    """A Teams timestamp, or None when the text isn't one. Without a year it is the latest such date not after
+    `fallback`; 'Yesterday 9:05 AM' and 'Monday 3:15 PM' count back from `fallback`. `day_first` says how to read
+    05/11; in 24/11 the day comes first in any case."""
     t = _norm_ts(text)
     rel = _RELATIVE.match(t)
     if rel:
@@ -168,54 +155,87 @@ def _parse_ts(text: str, fallback: datetime) -> datetime:
             back = 0 if word == "today" else 1
         else:  # the last such weekday before today (Teams writes 'Yesterday' and times for today)
             back = (fallback.weekday() - _WEEKDAYS.index(word)) % 7 or 7
-        return _parse_ts(rel.group(2), fallback - timedelta(days=back))
-    t = re.sub(r"(?i)\b([ap])\.?m\.?$", lambda m: m.group(1).upper() + "M", t)
-    for fmt in _TS_FORMATS:
+        return _parse_ts(rel.group(2), fallback - timedelta(days=back), day_first)
+    m = _STAMP_RE.fullmatch(t)
+    if not m:
+        return None
+    hour = int(m["h"]) if not m["half"] else int(m["h"]) % 12 + (12 if m["half"].lower() == "p" else 0)
+    years: range | list[int] = range(fallback.year, fallback.year - 5, -1)  # a 29 February may be four years ago
+    if not m["date"]:
+        month, day = fallback.month, fallback.day
+    else:
+        parts = re.findall(r"\d+", m["date"])
+        if len(parts[0]) > 2:
+            parts = [*parts[1:], parts[0]]
+        elif int(parts[0]) > 12 or "." in m["date"] or (day_first and int(parts[1]) <= 12 and "月" not in m["date"]):
+            parts[:2] = parts[1], parts[0]
+        month, day = int(parts[0]), int(parts[1])
+        if len(parts) > 2:
+            years = [int(parts[2]) + (2000 if len(parts[2]) == 2 else 0)]
+    for year in years:
         try:
-            dt = datetime.strptime(t, fmt)
+            dt = datetime(year, month, day, hour, int(m["min"]), int(m["s"] or 0)).astimezone()
         except ValueError:
             continue
-        if "%Y" not in fmt and "%y" not in fmt:
-            dt = dt.replace(year=fallback.year)
-            if dt.date() > fallback.date() + timedelta(days=1):  # 12/30 copied on 1/2 is last year's
-                dt = dt.replace(year=fallback.year - 1)
-        if "%d" not in fmt:
-            dt = dt.replace(year=fallback.year, month=fallback.month, day=fallback.day)
-        return dt.astimezone()
-    return fallback
+        if len(years) == 1 or dt.date() <= fallback.date() + timedelta(days=1):  # 12/30 copied on 1/2 is last year's
+            return dt
+    return None
 
 
-def parse_pasted_chat(text: str, fallback: datetime) -> list[dict]:
+def _day_first(text: str) -> tuple[bool, bool]:
+    """(whether a copied text writes the day before the month, whether that is certain).
+
+    One number over 12 shows it for all dates of a copy (24/11). When all of them can be read both ways (05/11), the
+    clock is a hint: Teams in US English writes 11/05 5:58 PM, in other kinds of English 05/11 17:58 or 5:58 pm."""
+    unclear = us_clock = False
+    for line in map(str.strip, text.split("\n")):
+        header = _BRACKET_HEADER.match(line)
+        m = _STAMP_RE.fullmatch(_norm_ts(header["ts"] if header else line))
+        if not m:
+            continue
+        us_clock |= (m["half"] or "").isupper()
+        if re.match(r"\d{1,2}[/-]", m["date"] or ""):
+            a, b = map(int, re.findall(r"\d+", m["date"])[:2])
+            if max(a, b) > 12:
+                return a > 12, True
+            unclear |= a != b
+    return unclear and _LIST_MARK in text and not us_clock, not unclear
+
+
+def parse_pasted_chat(text: str, fallback: datetime, day_first: bool = False) -> list[dict]:
     """Split text copied from Teams into messages. Handles '[time] Name: text' and 'Name / time / text'."""
     lines = text.replace("\r\n", "\n").split("\n")
     msgs: list[dict] = []
     cur: dict | None = None
 
-    def start(name, ts, first=""):
+    def when(ts: str) -> datetime | None:
+        ts = _norm_ts(ts)
+        return _parse_ts(ts, fallback, day_first) if _TS_LINE.match(ts) else None
+
+    def start(name, time, first=""):
         nonlocal cur
-        cur = {"name": name.strip(), "time": _parse_ts(ts, fallback), "lines": [first] if first else []}
+        cur = {"name": name.strip(), "time": time, "lines": [first] if first else []}
         msgs.append(cur)
 
     i = 0
     while i < len(lines):
         line = lines[i].rstrip()
         m = _BRACKET_HEADER.match(line.strip())
-        if m and _TS_LINE.match(_norm_ts(m.group("ts"))):
-            start(m.group("name"), m.group("ts"), m.group("text") or "")
+        if m and (time := when(m.group("ts"))):
+            start(m.group("name"), time, m.group("text") or "")
         elif (
             line.strip()
             and len(line.strip()) <= 60
             and i + 1 < len(lines)
-            and _TS_LINE.match(_norm_ts(lines[i + 1]))
             and not _TS_LINE.match(line)
+            and (time := when(lines[i + 1]))
         ):
-            start(line, lines[i + 1].strip())
+            start(line, time)
             i += 1
         elif cur is not None:
             cur["lines"].append(line)
         elif line.strip():
-            start("(unknown)", "", line)
-            cur["time"] = fallback
+            start("(unknown)", fallback, line)
         i += 1
     out = []
     for n, m in enumerate(msgs):
@@ -292,7 +312,7 @@ def _clean_body(lines: list[str]) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
-def parse_teams_window(text: str, fallback: datetime) -> tuple[str | None, list[dict]]:
+def parse_teams_window(text: str, fallback: datetime, day_first: bool = False) -> tuple[str | None, list[dict]]:
     """(chat name, messages) from a Ctrl+A copy of a chat in the new Teams; (None, []) for other text."""
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     marks = [i for i, line in enumerate(lines) if line.strip() == _LIST_MARK]
@@ -302,6 +322,9 @@ def parse_teams_window(text: str, fallback: datetime) -> tuple[str | None, list[
     rows = lines[marks[0] + 1 :]
     msgs: list[dict] = []
     speakers: list[str] = []
+
+    def when(ts: str) -> datetime | None:
+        return _parse_ts(ts, fallback, day_first) if _WINDOW_TS.match(ts) else None
 
     def nonblank(start: int, count: int) -> list[tuple[int, str]]:
         found = []
@@ -320,22 +343,20 @@ def parse_teams_window(text: str, fallback: datetime) -> tuple[str | None, list[
         if len(nxt) >= 2:  # summary line, then name and time in either order
             (_, a), (j2, b) = nxt[:2]
             for ts, name in ((a, b), (b, a)):
-                if _WINDOW_TS.match(ts) and not _WINDOW_TS.match(name) and len(name) <= 80:
+                if (time := when(ts)) and not when(name) and len(name) <= 80:
                     preview = _header_preview(line, name)
                     if preview is not None:
-                        return name, ts, j2 + 1, preview
+                        return name, time, j2 + 1, preview
         # A follow-up message by someone already seen may come without name and time: accept it only
         # when its summary is the start of the text below it.
         for name in speakers:
             preview = _header_preview(line, name)
             if preview is None:
                 continue
-            ts = None
-            rest = nxt
-            if rest and _WINDOW_TS.match(rest[0][1]):
-                ts, rest = rest[0][1], rest[1:]
+            time = when(nxt[0][1]) if nxt else None
+            rest = nxt[1:] if time else nxt
             if rest and _starts_like(rest[0][1], preview):
-                return name, ts, rest[0][0], preview
+                return name, time, rest[0][0], preview
         return None
 
     cur: dict | None = None
@@ -343,9 +364,8 @@ def parse_teams_window(text: str, fallback: datetime) -> tuple[str | None, list[
     while i < len(rows):
         hit = header_at(i)
         if hit:
-            name, ts, nxt_i, preview = hit
-            when = _parse_ts(ts, fallback) if ts else (cur["time"] if cur else fallback)
-            cur = {"name": name, "time": when, "lines": [], "preview": preview}
+            name, time, nxt_i, preview = hit
+            cur = {"name": name, "time": time or (cur["time"] if cur else fallback), "lines": [], "preview": preview}
             msgs.append(cur)
             if name not in speakers:
                 speakers.append(name)
@@ -407,9 +427,13 @@ def import_chat_text(
     log=print,
 ) -> dict:
     """Import one chat's copied text. The chat's name comes from --title, the copied window, or `default_title`."""
-    detected, parsed = parse_teams_window(text, fallback)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    day_first, certain = _day_first(text)
+    if not certain and (setting := ws.cfg("teams.day_first")) is not None:
+        day_first, certain = setting, True
+    detected, parsed = parse_teams_window(text, fallback, day_first)
     if not parsed:
-        parsed = parse_pasted_chat(text, fallback)
+        parsed = parse_pasted_chat(text, fallback, day_first)
     chat_title = title or detected or default_title
     if not chat_title:
         raise RuntimeError("couldn't find the chat's name in the copied text; give it with --title")
@@ -440,6 +464,11 @@ def import_chat_text(
         + (f"; removed {stats['removed']} duplicate(s) stored earlier" if stats["removed"] else "")
         + (" (dry run: nothing written)" if dry_run else "")
     )
+    if not certain:
+        log(
+            f"  Dates like 05/11 were read as {'5 November' if day_first else 'May 11'}. If that is wrong, set "
+            f"`teams.day_first: {str(not day_first).lower()}` in kbmail.yaml and import the chat again."
+        )
     return {"title": chat_title, "messages": len(parsed), "new": stats["added"], "days": len(days_map), **stats}
 
 

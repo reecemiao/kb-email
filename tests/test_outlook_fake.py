@@ -1,11 +1,13 @@
 """Exercise the pywin32 exporter against a minimal fake of the Outlook object model."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
 import yaml
 
-from kbmail import outlook
+from kbmail import assist, outlook, people
 from kbmail.cli import main
 from kbmail.labels import load_labels, save_labels, set_label
 from kbmail.records import calendar_index, message_index, read_message
@@ -455,3 +457,111 @@ def test_a_mail_that_cannot_be_exported_is_reported_and_tried_again(ws, monkeypa
     monkeypatch.setattr(outlook, "write_message", write)
     assert main(["-w", str(ws.root), "sync"]) == 0  # three days old, but the window still reaches back to it
     assert subjects() == [bad, "new", "old"]
+
+
+# ---------------------------------------------------------------- the calendar mirrors Outlook
+
+SARAH = [("Sarah", "sarah@contoso.com")]
+
+
+@pytest.fixture
+def calendar(ws, monkeypatch):
+    """Returns a function that exports the given events, and one that lists the events kbmail knows."""
+
+    def export(*events, days=30):
+        ns = NS(Folder("Inbox", Items([])), Folder("Sent Items", Items([])), Folder("Calendar", Items(events)))
+        monkeypatch.setattr(outlook, "connect", lambda: ns)
+        return outlook.export_calendar(ws, days=days, log=quiet)
+
+    def known():
+        events = calendar_index(ws).all()
+        files = {ws.rel(p) for p in ws.path("data/calendar").rglob("*.md")}
+        assert files == {e["path"] for e in events}  # no file is left behind either
+        return [e["subject"] for e in events]
+
+    return export, known
+
+
+def _event(subject, attendees=SARAH, **ahead):
+    return Appt(subject, _now() + timedelta(**ahead), attendees)
+
+
+def test_moved_renamed_and_cancelled_meetings_leave_the_calendar(ws, calendar):
+    export, known = calendar
+    moved, renamed, cancelled = (_event(s, days=n) for n, s in enumerate(("Budget", "Design", "Weekly"), 1))
+    deleted, past = _event("Vendor", hours=30), _event("Kick-off", days=-3)
+    export(moved, renamed, cancelled, deleted, past)
+    assert known() == ["Kick-off", "Budget", "Vendor", "Design", "Weekly"]
+    assert people.build(ws, log=quiet)["sarah@contoso.com"]["meetings"] == 5
+
+    moved.Start += timedelta(hours=5)
+    renamed.Subject = "Design review"
+    cancelled.Subject, cancelled.MeetingStatus = "Canceled: Weekly", 7  # stays in Outlook until somebody removes it
+    assert export(moved, renamed, cancelled, past) == {"events": 3, "removed": 3}
+    assert known() == ["Kick-off", "Budget", "Design review"]
+    assert [m["subject"] for m in assist.triage(ws, log=quiet)["meetings"]] == ["Budget", "Design review"]
+    assert people.build(ws, log=quiet)["sarah@contoso.com"]["meetings"] == 3
+
+
+def test_events_outside_the_exported_window_are_kept(calendar):
+    export, known = calendar
+    old, soon = _event("Old", days=-20), _event("Soon", days=1)
+    export(old, soon)
+    export(soon, days=5)  # says nothing about what was 20 days ago
+    assert known() == ["Old", "Soon"]
+    export(soon)
+    assert known() == ["Soon"]
+
+
+def test_nothing_is_removed_when_the_calendar_could_not_be_read_completely(calendar, monkeypatch):
+    export, known = calendar
+    a, b = _event("A", days=1), _event("B", days=2)
+    export(a, b)
+    export()  # a new profile: not loaded yet
+    assert known() == ["A", "B"]
+    b.Start = None  # Outlook is busy and doesn't answer
+    monkeypatch.setattr(Items, "Sort", quiet)
+    export(a, b)
+    assert known() == ["A", "B"]
+
+
+def test_only_files_in_the_calendar_folder_are_deleted(ws, calendar):
+    export, _ = calendar
+    export(_event("A", days=1), _event("B", days=2))
+    outside = ws.root.parent / "outside.md"
+    outside.write_text("mine", encoding="utf-8")
+    index = calendar_index(ws)
+    for e, path in zip(index.all(), (outside.as_posix(), "data/calendar/../../wiki/index.md"), strict=True):
+        e["path"] = path  # Copilot can edit the index, and what is in a mail can talk it into that
+    index.save()
+    export(_event("C", days=3))
+    assert [e["subject"] for e in calendar_index(ws).all()] == ["C"]
+    assert outside.exists() and ws.path("wiki/index.md").exists()
+
+
+class BritishItems(Items):
+    """Restrict() reads dates as Windows does with British settings: the day first, unless that is no date."""
+
+    def Restrict(self, query):
+        def read(text):
+            try:
+                return datetime.strptime(text, "%d/%m/%Y %I:%M %p")
+            except ValueError:
+                return datetime.strptime(text, "%m/%d/%Y %I:%M %p")
+
+        start, end = map(read, re.findall("'(.*?)'", query))
+        return BritishItems([x for x in self._items if start <= x.Start <= end])
+
+
+@pytest.mark.parametrize("first", [datetime(2027, 1, 2, 9), datetime(2027, 3, 4, 9), datetime(2026, 12, 25, 9)])
+def test_the_calendar_window_does_not_depend_on_regional_settings(first):
+    items = BritishItems([Appt(str(n), first + timedelta(days=n), []) for n in range(-60, 90)])
+    start, end = first.astimezone(), (first + timedelta(days=44)).astimezone()
+    restricted, item = outlook._calendar_window(items, start, end)
+    assert restricted is not items  # a calendar can go back many years
+    found = []
+    while item is not None:
+        if start <= outlook.com_dt(item.Start) <= end:
+            found.append(int(item.Subject))
+        item = restricted.GetNext()
+    assert found == list(range(45))

@@ -91,43 +91,6 @@ def email_domain(address: str) -> str:
     return address.rsplit("@", 1)[1] if "@" in address else ""
 
 
-# ---------------------------------------------------------------- quoted text
-
-# Headers that start the quoted history of a reply/forward (Outlook, Gmail and similar; English and
-# Simplified Chinese clients, which may use the full-width colon U+FF1A).
-_QUOTE_PATTERNS = [
-    r"^[\s>*_]*-{2,}\s*(original message|forwarded message|原始邮件|转发的邮件)\s*-{2,}",
-    r"^[\s>*_]*(from|发件人)\s*[:\uff1a][*_]*\s*.+",
-    r"^[\s>*_]*on .{4,200}wrote:\s*$",
-    r"^[\s>*_]*_{20,}\s*$",
-    r"^[\s>*_]*\d{4}[年/-]\d{1,2}[月/-]\d{1,2}.{0,80}(wrote|写道)[:\uff1a]?\s*$",
-]
-_QUOTE_RE = re.compile("|".join(f"(?:{p})" for p in _QUOTE_PATTERNS), re.I | re.M)
-# A "From:" line only counts when a Sent/Date/To header follows shortly after.
-_HEADER_FOLLOW_RE = re.compile(
-    r"^[\s>*_]*(sent|date|to|subject|发送时间|日期|时间|收件人|主题)\s*[:\uff1a]", re.I | re.M
-)
-
-
-def strip_quoted(body: str) -> str:
-    """Remove quoted reply history so each message carries only its own new text."""
-    if not body:
-        return ""
-    for m in _QUOTE_RE.finditer(body):
-        line = m.group(0)
-        if re.match(r"^[\s>*_]*(from|发件人)\s*[:\uff1a]", line, re.I):
-            window = body[m.end() : m.end() + 400]
-            if not _HEADER_FOLLOW_RE.search(window):
-                continue
-        if m.start() == 0:
-            continue
-        body = body[: m.start()]
-        break
-    lines = [ln for ln in body.splitlines() if not ln.lstrip().startswith(">")]
-    text = "\n".join(lines)
-    return re.sub(r"\n{3,}", "\n\n", text).strip()
-
-
 def compact(text: str, limit: int) -> str:
     text = re.sub(r"[ \t]+", " ", text or "")
     text = re.sub(r"\n\s*\n+", "\n", text).strip()

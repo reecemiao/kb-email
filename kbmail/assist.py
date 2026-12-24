@@ -5,11 +5,11 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 
-from kbmail.history import History
+from kbmail.history import History, own_text, split
 from kbmail.labels import load_labels
 from kbmail.records import calendar_index, fmt_people, fmt_person, message_index, read_message, threads
 from kbmail.redact import redact_for_copilot
-from kbmail.textutil import BM25, compact, now_iso, parse_dt, strip_quoted
+from kbmail.textutil import BM25, compact, now_iso, parse_dt
 from kbmail.workspace import OTHERS, Workspace
 
 REQUEST_RE = re.compile(
@@ -107,7 +107,9 @@ def triage(ws: Workspace, days: int | None = None, log=print) -> dict:
             _, body = read_message(ws, last)
         except FileNotFoundError:
             body = ""
-        text = strip_quoted(body)
+        text = own_text(body)
+        if not text and (quoted := split(body)[1]):
+            text = quoted[0].text  # forwarded without a comment: it stands for what it forwards
         asks = bool(REQUEST_RE.search(text))
         sent_by_me = last.get("direction") == "sent" or (last.get("from") or {}).get("email", "") in me
         to_me = any(p.get("email", "").lower() in me for p in last.get("to") or []) or not me
@@ -192,7 +194,7 @@ def style_samples(ws: Workspace, n: int = 40, log=print) -> str:
             _, body = read_message(ws, r)
         except FileNotFoundError:
             continue
-        text = strip_quoted(body).strip()
+        text = own_text(body)
         if len(text) < 40:
             continue
         subject = redact_for_copilot(ws, r.get("subject") or "")

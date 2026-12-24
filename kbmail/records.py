@@ -13,11 +13,10 @@ ledger used for de-duplication and delta processing.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 from kbmail.textutil import dump_frontmatter, normalize_subject, now_iso, parse_dt, parse_frontmatter, short_hash
-from kbmail.workspace import Workspace
+from kbmail.workspace import Workspace, read_file, write_file
 
 INDEX = "state/index.jsonl"
 CAL_INDEX = "state/calendar_index.jsonl"
@@ -95,12 +94,11 @@ class JsonlIndex:
         self.ws = ws
         self.rel = rel
         self.items: dict[str, dict] = {}
-        p = ws.path(rel)
-        if p.exists():
-            for line in p.read_text(encoding="utf-8").splitlines():
-                if line.strip():
-                    rec = json.loads(line)
-                    self.items[rec["id"]] = rec
+        # not splitlines(): that also cuts at a line separator (U+2028) inside a subject
+        for line in (read_file(ws.path(rel)) or "").split("\n"):
+            if line.strip():
+                rec = json.loads(line)
+                self.items[rec["id"]] = rec
 
     def __contains__(self, mid: str) -> bool:
         return mid in self.items
@@ -111,6 +109,9 @@ class JsonlIndex:
     def get(self, mid: str) -> dict | None:
         return self.items.get(mid)
 
+    def remove(self, mid: str) -> None:
+        self.items.pop(mid, None)
+
     def upsert(self, meta: dict) -> None:
         self.items[meta["id"]] = {k: meta[k] for k in _INDEX_KEYS if k in meta} | {
             k: meta[k] for k in ("start", "end", "location", "organizer", "attendees") if k in meta
@@ -120,13 +121,8 @@ class JsonlIndex:
         return sorted(self.items.values(), key=lambda r: r.get("date") or r.get("start") or "")
 
     def save(self) -> None:
-        p = self.ws.path(self.rel)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        with tmp.open("w", encoding="utf-8", newline="\n") as f:
-            for rec in self.all():
-                f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
-        os.replace(tmp, p)
+        lines = (json.dumps(rec, ensure_ascii=False, default=str) + "\n" for rec in self.all())
+        write_file(self.ws.path(self.rel), "".join(lines))
 
 
 def message_index(ws: Workspace) -> JsonlIndex:

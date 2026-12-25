@@ -61,6 +61,9 @@ DEFAULT_CONFIG: dict = {
         "boilerplate_lines": [
             "(?i)(internal|public|confidential|restricted|highly restricted)",
         ],
+        "tag": False,
+        "category_ingested": "KB",
+        "category_selected": "KB queued",
     },
     "labeling": {
         "batch_size": 40,
@@ -155,6 +158,10 @@ CONFIG_HELP: dict[str, str] = {
     "outlook.strip_join_info": "remove Teams/Zoom/Webex join blocks (links, meeting ids, passcodes, dial-ins) from "
     "mail and calendar text, and meeting links from calendar locations, at export (body.html keeps the original)",
     "outlook.boilerplate_lines": "regexes for whole lines that are not a comment (e.g. classification labels)",
+    "outlook.tag": "show in Outlook which mail is in the knowledge base: `kbmail sync` and `kbmail kb add` set the two "
+    "categories below (`kbmail kb tag` does it once)",
+    "outlook.category_ingested": "category for mail that is in the wiki (empty = none)",
+    "outlook.category_selected": "category for mail that is selected and not in the wiki yet (empty = none)",
     "labeling.batch_size": "messages per Copilot labeling batch (label prepare --batch-size)",
     "labeling.limit": "max messages to queue per `label prepare` (empty = all) (--limit)",
     "labeling.preview_chars": "preview per message in labeling batches (own text, then quoted mail not exported)",

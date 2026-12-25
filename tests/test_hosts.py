@@ -219,7 +219,7 @@ def test_paths_in_state_files_and_front_matter_are_checked(ws, allowed_hosts, op
 def test_every_text_argument_is_known_as_a_path_or_not():
     """A new argument that names a file belongs in cli.PATH_ARGS."""
     other = {"workspace", "folder", "id", "query", "area", "names", "note", "text", "context", "step", "page", "email"}
-    other |= {"view", "title", "key", "queue"}
+    other |= {"view", "title", "key", "queue", "ids"}
     commands = next(a for a in build_parser()._actions if isinstance(a, argparse._SubParsersAction)).choices
     for name, parser in commands.items():
         for a in parser._actions:

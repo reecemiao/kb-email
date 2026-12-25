@@ -65,6 +65,8 @@ Commands that change state wait for each other, so never run two kbmail commands
 |---|---|
 | `kbmail kb prepare [--batch-threads N]` | write `work/kb_select/batch_NNN.md` for threads needing assessment |
 | `kbmail kb import` | import selection results (questions go to `review/questions.yaml`); a batch stays open until every thread has a valid line |
+| `kbmail kb add [<message-or-thread-id>...]` | the user puts mail into the knowledge base that was skipped or not assessed yet: selects its conversation and converts it, then `/kb-wiki-ingest` takes it over. Without an id: the mail selected in Outlook. Only when the user asks for it; what they add stays selected |
+| `kbmail kb tag [--dry-run] [--limit N] [--remove]` | show in Outlook which mail is in the knowledge base, with the categories `KB` (in the wiki) and `KB queued` (selected); other categories stay |
 | `kbmail kb convert [--force]` | markitdown conversion + images + boilerplate cleanup + redaction into `work/convert/`; `--force` applies changed cleanup or privacy settings to everything already in `raw/` |
 | `kbmail kb assemble [--force]` | build `raw/` files from the converted mail (run by `kb convert` and `images import`); `--force` rebuilds all |
 | `kbmail kb status` | counts |

@@ -126,6 +126,7 @@ def no_real_outlook(monkeypatch):
         raise outlook.OutlookUnavailable("no Outlook in tests")
 
     monkeypatch.setattr(outlook, "connect", unavailable)
+    monkeypatch.setattr(outlook, "_list_separator", lambda: ",")  # not the one this PC happens to have
 
 
 @pytest.fixture

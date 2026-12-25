@@ -20,13 +20,14 @@ Design notes
 from __future__ import annotations
 
 import re
+from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from kbmail.noise import is_empty_notice, strip_join_blocks, strip_meeting_links
 from kbmail.records import calendar_index, message_id_for, message_index, message_paths, write_message
 from kbmail.textutil import dump_frontmatter, now_iso, parse_dt, short_hash, slugify
-from kbmail.workspace import Workspace
+from kbmail.workspace import Workspace, WorkspaceError
 
 OL_DEFAULT_FOLDERS = {"inbox": 6, "sent": 5, "deleted": 3, "outbox": 4, "drafts": 16, "junk": 23, "calendar": 9}
 OL_MAIL = 43
@@ -37,6 +38,8 @@ PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001E"
 PR_SENDER_SMTP = "http://schemas.microsoft.com/mapi/proptag/0x5D01001F"
 PR_INTERNET_MESSAGE_ID = "http://schemas.microsoft.com/mapi/proptag/0x1035001F"
 PR_ATTACH_CONTENT_ID = "http://schemas.microsoft.com/mapi/proptag/0x3712001F"
+PR_MESSAGE_CLASS = "http://schemas.microsoft.com/mapi/proptag/0x001A001F"  # item.MessageClass can hide S/MIME
+PR_SECURITY_FLAGS = "http://schemas.microsoft.com/mapi/proptag/0x6E010003"  # 1: encrypted, 2: signed
 SKIP_FOLDER_NAMES = {
     "deleted items",
     "junk email",
@@ -58,6 +61,9 @@ SKIP_FOLDER_NAMES = {
 }
 
 EXPORT_STATE = "state/export_state.json"
+# {"set": message id -> kbmail's category on it, "gone": message id -> category that could not be set on it}
+TAGS = "state/outlook_tags.json"
+CATEGORY_COLORS = {"ingested": 5, "selected": 4}  # green and yellow in Outlook's list of categories
 
 
 class OutlookUnavailable(RuntimeError):
@@ -101,6 +107,37 @@ def _safe(fn, default=None):
     if isinstance(v, str):
         return _HALF_CHARACTER_RE.sub("\ufffd", v)
     return default if v is None else v
+
+
+def _message_key(item) -> tuple[str, str, str]:
+    """(kbmail's id, Internet Message-ID, EntryID) of a mail. The EntryID changes when the mail is moved."""
+    imid = _safe(lambda: item.PropertyAccessor.GetProperty(PR_INTERNET_MESSAGE_ID), "")
+    entry_id = _safe(lambda: item.EntryID, "")
+    return message_id_for(imid or entry_id), imid, entry_id
+
+
+def _list_separator() -> str:
+    """Outlook writes the categories of an item one after the other, with the list separator of Windows in between."""
+    try:
+        import winreg  # type: ignore
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\International") as key:
+            return winreg.QueryValueEx(key, "sList")[0].strip() or ","
+    except (ImportError, OSError):
+        return ","
+
+
+def _categories(value: str | None) -> list[str]:
+    return [c.strip() for c in (value or "").split(_list_separator()) if c.strip()]
+
+
+def _category_names(ws: Workspace) -> dict[str, str]:
+    """kbmail's own category for each state of a mail in the knowledge base; an empty setting switches one off."""
+    names = {state: ws.cfg(f"outlook.category_{state}").strip() for state in CATEGORY_COLORS}
+    for state, name in names.items():
+        if _list_separator() in name:
+            raise WorkspaceError(f"outlook.category_{state}: a category can't have a {_list_separator()!r} in its name")
+    return {state: name for state, name in names.items() if name}
 
 
 # ---------------------------------------------------------------- addresses
@@ -257,9 +294,7 @@ def export_item(
     cls = _safe(lambda: item.Class, 0)
     if cls != OL_MAIL and cls not in OL_MEETING_CLASSES:
         return None
-    imid = _safe(lambda: item.PropertyAccessor.GetProperty(PR_INTERNET_MESSAGE_ID), "")
-    entry_id = _safe(lambda: item.EntryID, "")
-    mid = message_id_for(imid or entry_id)
+    mid, imid, entry_id = _message_key(item)
     if mid in index and not force:
         return None
     received = (
@@ -288,7 +323,10 @@ def export_item(
         "entry_id": entry_id,
         "store_id": _safe(lambda: folder.StoreID, ""),
         "importance": {0: "low", 1: "normal", 2: "high"}.get(_safe(lambda: item.Importance, 1), "normal"),
-        "categories": [c.strip() for c in (_safe(lambda: item.Categories, "") or "").split(",") if c.strip()],
+        # without kbmail's own: area calibration looks for categories that say something about the area
+        "categories": [
+            c for c in _categories(_safe(lambda: item.Categories, "")) if c not in _category_names(ws).values()
+        ],
         "message_class": _safe(lambda: item.MessageClass, ""),
     }
     o = ws.config["outlook"]
@@ -532,7 +570,7 @@ def export_calendar(ws: Workspace, days: int | None = None, future_days: int | N
             "is_recurring": bool(_safe(lambda: item.IsRecurring, False)),
             "is_online": online,
             "response_status": _safe(lambda: item.ResponseStatus, 0),
-            "categories": [c.strip() for c in (_safe(lambda: item.Categories, "") or "").split(",") if c.strip()],
+            "categories": _categories(_safe(lambda: item.Categories, "")),
             "global_id": gid,
         }
         d = ws.path("data", "calendar", st.strftime("%Y-%m"))
@@ -565,6 +603,164 @@ def export_calendar(ws: Workspace, days: int | None = None, future_days: int | N
     removed = f"; {len(gone)} moved or cancelled one(s) removed" if gone else ""
     log(f"Done {label}: {n} event(s) between {start:%Y-%m-%d} and {end:%Y-%m-%d}{removed}")
     return {"events": n, "removed": len(gone)}
+
+
+# ---------------------------------------------------------------- the knowledge base, seen from Outlook
+
+
+def _is_protected(item) -> bool:
+    """Signed, encrypted or with restricted permissions. Saving such a mail from a program can damage it."""
+    cls = _safe(lambda: item.PropertyAccessor.GetProperty(PR_MESSAGE_CLASS), "") or _safe(lambda: item.MessageClass, "")
+    flags = _safe(lambda: item.PropertyAccessor.GetProperty(PR_SECURITY_FLAGS), 0)
+    return "smime" in cls.lower() or bool(flags) or bool(_safe(lambda: item.Permission, 0))
+
+
+def _set_category(item, name: str | None, own: set[str]) -> None:
+    """Give an item kbmail's category `name` in place of any other of its `own`. The user's categories stay."""
+    now = _categories(item.Categories)  # not _safe(): "can't be read just now" must not become "has none"
+    new = [c for c in now if c not in own or c == name]
+    if name and name not in new:
+        new.append(name)
+    if new != now:
+        item.Categories = f"{_list_separator()} ".join(new)
+        item.Save()
+
+
+def _find_moved(ns, ws: Workspace, wanted: dict[str, datetime], log) -> dict[str, tuple[object, object]]:
+    """{id: (item, folder)} of mail that isn't where it was exported from any more: a mail that is moved gets a new
+    EntryID. Goes through all mail folders, back to the date of the oldest of it."""
+    log(f"Looking for {len(wanted)} mail(s) that were moved or deleted after the export ...")
+    oldest = min(wanted.values()) - timedelta(days=1)
+    found: dict[str, tuple[object, object]] = {}
+    for folder, _ in resolve_folders(ns, [], True, True, ws.config["outlook"].get("extra_folders") or []):
+        items = folder.Items
+        items.Sort("[ReceivedTime]", True)
+        item = items.GetFirst()
+        while item is not None and len(found) < len(wanted):
+            received = com_dt(_safe(lambda: item.ReceivedTime))
+            if received is not None and received < oldest:
+                break
+            mid = _message_key(item)[0]
+            if mid in wanted:
+                found.setdefault(mid, (item, folder))
+            item = items.GetNext()
+    return found
+
+
+def tag(ws: Workspace, remove: bool = False, limit: int | None = None, dry_run: bool = False, log=print) -> dict:
+    """Show in Outlook which mail is in the knowledge base: one category for mail that the wiki has, one for mail that
+    is selected and waiting. Only opens mail whose state has changed since the last time, the newest first.
+    `remove` takes kbmail's categories off all mail again."""
+    from kbmail.kb import where
+
+    index, names = message_index(ws), _category_names(ws)
+    state = {"set": {}, "gone": {}} | ws.load_json(TAGS, {})
+    done, gone = state["set"], state["gone"]
+    states = {mid: s for mid, s in where(ws).items() if (index.get(mid) or {}).get("entry_id")}  # no .eml, no chats
+    want = {} if remove else {mid: names[s] for mid, s in states.items() if s in names}
+    if remove:
+        gone.clear()
+        todo = states.keys() | done.keys()
+    else:
+        todo = {m for m in want.keys() | done.keys() if want.get(m) != done.get(m) and gone.get(m) != want.get(m, "")}
+    todo = sorted((m for m in todo if m in index), key=lambda m: index.get(m).get("date", ""), reverse=True)[:limit]
+
+    def line(mid: str) -> str:
+        return f"{index.get(mid).get('date', '')[:10]}  {index.get(mid).get('subject', '')}"
+
+    if dry_run:
+        for mid in todo[:50]:
+            log(f"  {want.get(mid) or '(none)':<12}  {line(mid)}")
+        more = f", {len(todo) - 50} more than listed" if len(todo) > 50 else ""
+        log(f"{len(todo)} mail(s) to change in Outlook{more}. Nothing has been changed (dry run).")
+        return {"changed": 0, "missing": 0, "failed": []}
+    changed: Counter = Counter()
+    failed: list[str] = []
+    protected = 0
+    moved: dict[str, datetime] = {}
+
+    def apply(mid: str, item) -> None:
+        nonlocal protected
+        if _is_protected(item):
+            protected += 1
+            gone[mid] = want.get(mid, "")
+            return
+        try:
+            _set_category(item, want.get(mid), {*names.values(), done.get(mid)})
+        except Exception as e:  # e.g. somebody else's mailbox, or an archive that can't be changed
+            failed.append(f"{line(mid)}: {e}")
+            gone[mid] = want.get(mid, "")  # not again, until its state changes
+            return
+        gone.pop(mid, None)
+        done.pop(mid, None)
+        if mid in want:
+            done[mid] = want[mid]
+        changed[want.get(mid, "")] += 1
+
+    if todo:
+        ns = connect()
+        existing = {_safe(lambda: c.Name, "") for c in _safe(lambda: list(ns.Categories), [])}
+        for s in names.keys() if want else ():
+            if names[s] not in existing:  # it would work without, but have no colour
+                _safe(lambda: ns.Categories.Add(names[s], CATEGORY_COLORS[s]))
+        try:
+            for n, mid in enumerate(todo, 1):
+                rec = index.get(mid)
+                item = _safe(lambda: ns.GetItemFromID(rec["entry_id"], rec["store_id"]))
+                if item is None:
+                    moved[mid] = parse_dt(rec["date"])
+                else:
+                    apply(mid, item)
+                if n % 100 == 0:
+                    log(f"  … {n} of {len(todo)} mails")
+            for mid, (item, folder) in (_find_moved(ns, ws, moved, log) if moved else {}).items():
+                index.items[mid] |= {"entry_id": _message_key(item)[2], "store_id": _safe(lambda: folder.StoreID, "")}
+                del moved[mid]
+                apply(mid, item)
+            for mid in moved:
+                done.pop(mid, None)
+                gone[mid] = want.get(mid, "")
+        finally:  # what is done is done, even if Outlook is closed in the middle
+            index.save()
+            ws.save_json(TAGS, {"set": done, "gone": gone})
+    parts = [f"{n} mail(s) now have {c!r}" if c else f"{n} without a category of kbmail" for c, n in changed.items()]
+    parts += [f"{len(moved)} not found (deleted, or in another mailbox)"] if moved else []
+    parts += [f"{protected} signed or encrypted, left as they are"] if protected else []
+    parts += [f"{len(failed)} can't be changed"] if failed else []
+    log("Outlook: " + ("; ".join(parts) or "nothing to change") + ".")
+    for f in failed[:10]:
+        log(f"  {f}")
+    if remove and ws.cfg("outlook.tag"):
+        log("outlook.tag is on: switch it off in kbmail.yaml, or the next `kbmail sync` sets the categories again.")
+    return {"changed": changed.total(), "missing": len(moved), "failed": failed}
+
+
+def selected_mail(ws: Workspace, log=print) -> list[str]:
+    """Ids of the mails that are selected in Outlook's window. What isn't exported yet is exported now."""
+    ns = connect()
+    selection = _safe(lambda: ns.Application.ActiveExplorer().Selection)
+    count = _safe(lambda: selection.Count, 0)
+    if not count:
+        raise OutlookUnavailable(
+            "No mail is selected in Outlook. Click on one or more in the list (not on the header of a conversation) "
+            "and run the command again, or give the id that `kbmail mail <words>` shows."
+        )
+    index = message_index(ws)
+    ids = []
+    for i in range(1, count + 1):
+        item = selection.Item(i)
+        mid = _message_key(item)[0]
+        try:
+            known = mid in index or export_item(ws, item, item.Parent, False, index, False)
+            why = "not a mail, or a meeting response without a comment"
+        except Exception as e:
+            known, why = False, f"{type(e).__name__}: {e}"
+        if known:
+            ids.append(mid)
+        else:
+            log(f"  left out: {_safe(lambda: item.Subject, '')} ({why})")
+    index.save()
+    return ids
 
 
 # ---------------------------------------------------------------- drafts (never sends)

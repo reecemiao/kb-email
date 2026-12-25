@@ -34,6 +34,9 @@ outlook:
   overlap_hours: 24        # delta re-reads this much before the last watermark (de-duplicated)
   skip_meeting_responses: true   # don't export Accepted/Declined/Tentative replies or Canceled: notices without a comment
   strip_join_info: true          # drop Teams/Zoom/Webex join links, meeting ids, passcodes and dial-ins at export
+  tag: false                     # true: sync shows in Outlook which mail is in the knowledge base (kbmail kb tag)
+  category_ingested: KB          # Outlook category for mail that is in the wiki
+  category_selected: KB queued   # ... and for mail that is selected and waiting for the wiki
   boilerplate_lines:             # whole lines that don't count as a comment (regex), e.g. classification labels
     - "(?i)(internal|public|confidential|restricted|highly restricted)"
 

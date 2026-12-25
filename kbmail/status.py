@@ -11,7 +11,11 @@ from kbmail.textutil import parse_dt
 from kbmail.workspace import Workspace
 
 # Steps of `kbmail sync` that depend on something outside the workspace, and what to check when one fails.
-OUTSIDE_STEPS = {"export": "Outlook running? signed in?", "directory lookup": "VPN? password?"}
+OUTSIDE_STEPS = {
+    "export": "Outlook running? signed in?",
+    "Outlook categories": "Outlook running? signed in?",
+    "directory lookup": "VPN? password?",
+}
 
 
 def collect(ws: Workspace) -> dict:

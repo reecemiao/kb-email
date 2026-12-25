@@ -261,3 +261,14 @@ def test_other_date_forms_in_saved_copies():
     # Impossible dates are no timestamps: the lines belong to the message.
     (m,) = teams.parse_pasted_chat("[11/24/2026 9:30 AM] Ken: Results\nScore\n45/60 10:00\nfine", COPIED)
     assert m["text"] == "Results\nScore\n45/60 10:00\nfine"
+
+
+def test_an_earlier_message_renames_the_file_of_the_day(ws):
+    whole = _window("11/24 9:00 AM", "11/24 5:58 PM")
+    start = whole.index("message 0 by"), whole.index("message 1 by")
+    teams.import_chat_text(ws, whole[: start[0]] + whole[start[1] :], COPIED, log=quiet)
+    (first,) = ws.path("data/messages/teams").rglob("*_m*.md")
+    teams.import_chat_text(ws, whole, COPIED, log=quiet)  # scrolled up before copying
+    (rec,) = message_index(ws).all()
+    assert [p.name[:13] for p in ws.path("data/messages/teams").rglob("*_m*.md")] == ["20261124-0900"]
+    assert not first.exists() and read_message(ws, rec)[1].count("message") == 2

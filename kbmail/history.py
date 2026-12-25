@@ -19,11 +19,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from kbmail.noise import strip_boilerplate, strip_join_blocks
-from kbmail.records import fmt_people, fmt_person, message_index, read_message
+from kbmail.records import fmt_people, fmt_person, message_index, read_body
 from kbmail.textutil import normalize_subject, parse_dt, short_hash
 from kbmail.workspace import Workspace, WorkspaceError
 
@@ -313,16 +314,23 @@ def parse_loose_dt(text: str) -> list[datetime]:
     return out
 
 
+# How far a local time can be behind and ahead of UTC, with some minutes' tolerance for clocks
+_BEHIND, _AHEAD = timedelta(hours=12, minutes=5), timedelta(hours=14, minutes=5)
+
+
+def _utc(date: str | None) -> datetime | None:
+    dt = parse_dt(date)
+    return dt.astimezone(UTC).replace(tzinfo=None) if dt else None
+
+
 def same_moment(quoted: list[datetime], actual: str | None) -> bool | None:
     """Could a quoted local time be this message's time in some time zone? None = unknown."""
-    dt = parse_dt(actual)
-    if not quoted or not dt:
+    utc = _utc(actual)
+    if not quoted or not utc:
         return None
-    utc = dt.astimezone(UTC).replace(tzinfo=None)
     for q in quoted:
-        minutes = (q - utc).total_seconds() / 60
-        if -12 * 60 - 5 <= minutes <= 14 * 60 + 5:
-            off = minutes % 30
+        if -_BEHIND <= q - utc <= _AHEAD:
+            off = (q - utc).total_seconds() / 60 % 30
             if min(off, 30 - off) <= 4:  # time zones are whole or half hours; clocks round to the minute
                 return True
     return False
@@ -337,7 +345,7 @@ def normalize(text: str) -> str:
     t = re.sub(r"\]\([^)]*\)", "]", t)  # markdown link targets
     t = re.sub(r"<[^<>\n]{1,300}>", " ", t)  # <mailto:..> / <https://..> added by plain-text bodies
     t = re.sub(r"(?i)\b(?:https?://|mailto:|www\.)\S+", " ", t)
-    return "".join(ch for ch in t.lower() if ch.isalnum())
+    return re.sub(r"[\W_]+", "", t.lower())
 
 
 def name_key(name: str) -> str:
@@ -383,7 +391,7 @@ class History:
             fp = cache.get(rec["id"])
             if not fp or fp.get("sig") != sig:
                 try:
-                    _, body = read_message(ws, rec)
+                    body = read_body(ws, rec)
                 except FileNotFoundError:
                     continue
                 own, _ = split(strip_join_blocks(body))
@@ -393,17 +401,18 @@ class History:
                 changed = True
             self.fps[rec["id"]] = fp
         changed |= set(cache) != set(self.fps)
-        self.by_email: dict[str, list[str]] = {}
-        self.by_name: dict[str, list[str]] = {}
-        self.by_subject: dict[str, list[str]] = {}
-        for mid in self.fps:
+        # (time in UTC, id), sorted, so that _around() finds the few that a quoted date can mean
+        self.by_email: dict[str, list[tuple[datetime, str]]] = {}
+        self.by_name: dict[str, list[tuple[datetime, str]]] = {}
+        self.by_subject: dict[str, list[tuple[datetime, str]]] = {}
+        for sent, mid in sorted((_utc(self.index.get(mid).get("date")) or datetime.min, mid) for mid in self.fps):
             rec = self.index.get(mid)
             frm = rec.get("from") or {}
             if frm.get("email"):
-                self.by_email.setdefault(frm["email"].lower(), []).append(mid)
+                self.by_email.setdefault(frm["email"].lower(), []).append((sent, mid))
             if frm.get("name"):
-                self.by_name.setdefault(name_key(frm["name"]), []).append(mid)
-            self.by_subject.setdefault(normalize_subject(rec.get("subject", "")), []).append(mid)
+                self.by_name.setdefault(name_key(frm["name"]), []).append((sent, mid))
+            self.by_subject.setdefault(normalize_subject(rec.get("subject", "")), []).append((sent, mid))
         if changed and save:
             try:
                 ws.save_json(STATE, {"v": _VERSION, "messages": self.fps})
@@ -422,10 +431,21 @@ class History:
         return cached[1]
 
     def context(self, rec: dict, body: str) -> str:
-        """Own text + quoted text not exported elsewhere, without notes (rules, search)."""
+        """Own text + quoted text not exported elsewhere, without notes (for searching)."""
         return self.render(rec, body, pointers=False)
 
     # -- matching
+
+    @staticmethod
+    def _around(sent: list[tuple[datetime, str]], dates: list[datetime]) -> set[str]:
+        """The messages that can have been sent at one of these local times. Without dates it can be any of them."""
+        if not dates:
+            return {mid for _, mid in sent}
+        found = sent[: bisect_right(sent, (datetime.min, "~"))]  # messages without a date
+        for d in dates:
+            if 1900 < d.year < 9999:  # anything else is no date of a mail, and close to the limits of datetime
+                found += sent[bisect_left(sent, (d - _AHEAD,)) : bisect_right(sent, (d + _BEHIND, "~"))]
+        return {mid for _, mid in found}
 
     def match(self, seg: Segment, exclude: str | None = None, scope=None) -> str | None:
         """Id of the exported message this quoted message is a copy of, if any."""
@@ -434,11 +454,12 @@ class History:
             return None
         dates = seg.dates
         email, key = (seg.sender.get("email") or "").lower(), name_key(seg.sender.get("name", ""))
-        by_sender = set(self.by_email.get(email, [])) | (set(self.by_name.get(key, [])) if key else set())
+        by_sender = self._around(self.by_email.get(email, []), dates)
+        by_sender |= self._around(self.by_name.get(key, []) if key else [], dates)
         subject = seg.subject
         if not (email or key or seg.sent) and exclude:  # a quote without a header: of a mail in the same conversation
             subject = (self.index.get(exclude) or {}).get("subject", "")
-        others = set(self.by_subject.get(normalize_subject(subject), [])) - by_sender if subject else set()
+        others = self._around(self.by_subject.get(normalize_subject(subject), []) if subject else [], dates) - by_sender
         best = None
         for mid in sorted(by_sender | others, key=lambda m: self.index.get(m).get("date", ""), reverse=True):
             if mid == exclude or (scope is not None and mid not in scope):
@@ -467,7 +488,7 @@ class History:
         """Own text + quoted messages not already exported (in `scope`; None = anywhere).
 
         `seen` (shared across the messages of one thread) prints quoted text only once.
-        `pointers=False` leaves out the one-line notes (for rules and search)."""
+        `pointers=False` leaves out the one-line notes (for searching)."""
         own, segs = split(body)
         out = [own] if own else []
         added = self.added(rec, segs)
@@ -521,7 +542,7 @@ def explain(ws: Workspace, mid: str) -> str:
     rec = h.index.get(mid)
     if not rec:
         raise KeyError(mid)
-    _, body = read_message(ws, rec)
+    body = read_body(ws, rec)
     own, segs = split(body)
     lines = [
         f"{mid}  {rec.get('date', '')[:16]}  {fmt_person(rec.get('from'))}  {rec.get('subject', '')}",
@@ -551,7 +572,7 @@ def status(ws: Workspace) -> dict:
     for mid in h.fps:
         rec = h.index.get(mid)
         try:
-            _, body = read_message(ws, rec)
+            body = read_body(ws, rec)
         except FileNotFoundError:
             continue
         _, segs = split(body)

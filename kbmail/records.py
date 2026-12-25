@@ -15,7 +15,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from kbmail.textutil import dump_frontmatter, normalize_subject, now_iso, parse_dt, parse_frontmatter, short_hash
+from kbmail.textutil import (
+    body_of,
+    dump_frontmatter,
+    normalize_subject,
+    now_iso,
+    parse_dt,
+    parse_frontmatter,
+    short_hash,
+)
 from kbmail.workspace import Workspace, read_file, write_file
 
 INDEX = "state/index.jsonl"
@@ -84,9 +92,14 @@ def write_message(ws: Workspace, meta: dict, body: str) -> Path:
     return md
 
 
-def read_message(ws: Workspace, meta_or_path) -> tuple[dict, str]:
-    path = meta_or_path["path"] if isinstance(meta_or_path, dict) else meta_or_path
-    return parse_frontmatter(ws.path(path).read_text(encoding="utf-8"))
+def read_message(ws: Workspace, rec: dict) -> tuple[dict, str]:
+    return parse_frontmatter(ws.path(rec["path"]).read_text(encoding="utf-8"))
+
+
+def read_body(ws: Workspace, rec: dict) -> str:
+    """Only the text of a message. The index has what most callers need from the header, and reading that takes far
+    longer than the rest."""
+    return body_of(ws.path(rec["path"]).read_text(encoding="utf-8"))
 
 
 class JsonlIndex:

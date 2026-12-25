@@ -24,7 +24,7 @@ from kbmail import batches
 from kbmail.history import History
 from kbmail.lock import workspace_lock
 from kbmail.noise import render_clean
-from kbmail.records import fmt_people, fmt_person, message_index, read_message, threads
+from kbmail.records import fmt_people, fmt_person, message_index, read_body, read_message, threads
 from kbmail.redact import redact_for_copilot
 from kbmail.textutil import compact, now_iso
 from kbmail.workspace import OTHERS, Workspace
@@ -233,7 +233,7 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
         ]
         for rec in chunk:
             try:
-                _, body = read_message(ws, rec)
+                body = read_body(ws, rec)
             except FileNotFoundError:
                 body = ""
             atts = ", ".join(a["name"] for a in rec.get("attachments") or [] if not a.get("inline"))
@@ -415,7 +415,7 @@ def interactive_review(
             i += 1
             continue
         try:
-            _, body = read_message(ws, rec)
+            body = read_body(ws, rec)
         except FileNotFoundError:
             body = ""
         conf = lab.get("confidence")

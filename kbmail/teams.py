@@ -94,6 +94,17 @@ def write_chat_day(
     return mid
 
 
+def _remove_outdated_files(ws: Workspace, rec: dict) -> None:
+    """A chat-day's file is named after its first message. A copy that has an earlier one gives it a new name."""
+    current = ws.path(rec["path"])
+    for p in current.parent.glob(f"*_{rec['id']}.md"):
+        if p != current:
+            try:
+                p.unlink()
+            except OSError:
+                pass  # open in another program: next time
+
+
 def _raw_path(ws: Workspace, chat_key: str, day: str):
     return ws.path("data/messages/teams/_raw", short_hash(chat_key, 12), f"{day}.json")
 
@@ -453,9 +464,14 @@ def import_chat_text(
             stats["added"] += len({content_key(m) for m in msgs} - have)
     else:
         index = message_index(ws)
-        for day, msgs in days_map.items():
-            write_chat_day(ws, index, chat_key, chat_title, "pasted", list(people.values()), day, msgs, "paste", stats)
+        members = list(people.values())
+        written = [
+            write_chat_day(ws, index, chat_key, chat_title, "pasted", members, day, msgs, "paste", stats)
+            for day, msgs in days_map.items()
+        ]
         index.save()
+        for mid in written:
+            _remove_outdated_files(ws, index.get(mid))
     days = sorted(days_map)
     span = f", {days[0]} to {days[-1]}" if days else ""
     log(

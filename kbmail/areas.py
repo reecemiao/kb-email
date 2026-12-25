@@ -23,7 +23,7 @@ from kbmail.history import History
 from kbmail.labels import NOISE, load_labels
 from kbmail.lock import workspace_lock
 from kbmail.noise import render_clean
-from kbmail.records import message_index, read_message, threads
+from kbmail.records import message_index, read_body, threads
 from kbmail.redact import redact_for_copilot
 from kbmail.textutil import compact, now_iso
 from kbmail.workspace import CONFIG_NAME, OTHERS, Workspace, write_file
@@ -129,7 +129,7 @@ def discover(ws: Workspace, max_threads: int | None = None, preview: int | None 
         text = ""
         for m in msgs:  # the first message with text of its own says what the thread is about
             try:
-                _, body = read_message(ws, m)
+                body = read_body(ws, m)
             except FileNotFoundError:
                 continue
             text = compact(render_clean(ws, hist, m, body, labels=labels), preview)

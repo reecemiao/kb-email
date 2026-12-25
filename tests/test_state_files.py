@@ -78,10 +78,7 @@ def test_commands_that_run_at_the_same_time_save_the_same_file(ws):
         "import sys; from kbmail.workspace import Workspace; ws = Workspace(sys.argv[1])\n"
         "for n in range(30): ws.save_json('state/history.json', {'n': [n] * 500}); ws.load_json('state/history.json')"
     )
-    env = {**os.environ, "PYTHONPATH": str(Path(workspace.__file__).parent.parent)}
-    runs = [
-        subprocess.Popen([sys.executable, "-c", code, str(ws.root)], stderr=subprocess.PIPE, env=env) for _ in range(4)
-    ]
+    runs = [subprocess.Popen([sys.executable, "-c", code, str(ws.root)], stderr=subprocess.PIPE) for _ in range(4)]
     assert [r.communicate()[1] for r in runs] == [b""] * 4
     assert len(ws.load_json("state/history.json")["n"]) == 500 and not list(ws.path("state").glob("*.tmp"))
 

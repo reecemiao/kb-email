@@ -156,7 +156,7 @@ Thread labels (`labeling.inherit_thread`, on by default): before `kbmail label p
 unlabeled mail in a thread whose confirmed labels all agree gets those labels (`auto`, source
 `thread`). Only threads with a real conversation id count (Outlook ConversationID, `References` in
 `.eml`): grouping by subject alone can join unrelated mail, and a Teams chat covers many topics over
-its days. Rule labels and Copilot proposals are left alone. Thread labels are recomputed on every
+its days. Copilot proposals are left alone. Thread labels are recomputed on every
 run: they follow when you change the confirmed labels, and go back to the Copilot queue when the
 thread's confirmed labels stop agreeing.
 
@@ -217,7 +217,7 @@ For each quoted message it checks whether that message is exported on its own. A
   wrapping, markdown and links don't matter).
 
 `state/history.json` keeps a small fingerprint per message (rebuilt for new or changed messages only).
-Wherever mail text is shown (labeling batches, `kbmail review`, rules, `kbmail mail`, `kbmail show`,
+Wherever mail text is shown (labeling batches, `kbmail review`, `kbmail mail`, `kbmail show`,
 KB selection and conversion), a message is its own text, plus quoted messages that are not exported,
 as `--- quoted: sender | date | subject ---` blocks, plus a one-line pointer for those that are. A
 forward that says only "FYI" therefore carries what it forwards. Within a thread, the same quoted

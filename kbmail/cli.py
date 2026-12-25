@@ -161,7 +161,12 @@ def cmd_sync(args):
 def cmd_show(args):
     from kbmail.assist import show
 
-    print(show(_ws(args), args.id, thread=args.thread, full=args.full))
+    try:
+        print(show(_ws(args), args.id, thread=args.thread, full=args.full))
+    except KeyError as e:
+        print(e.args[0], file=sys.stderr)
+        return 1
+    return 0
 
 
 def cmd_history(args):

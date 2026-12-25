@@ -8,6 +8,7 @@ import re
 import shutil
 from datetime import datetime
 from email.utils import getaddresses, parsedate_to_datetime
+from html.parser import HTMLParser
 from pathlib import Path
 
 from kbmail.noise import is_empty_notice, strip_join_blocks
@@ -32,6 +33,60 @@ def _text(part) -> str:
         return data.decode(declared, "replace")
     except LookupError:
         return data.decode("cp1252", "replace")
+
+
+class _HtmlText(HTMLParser):
+    """The readable text of an HTML body: a line for each paragraph, row and list item, with `>` where it is quoted."""
+
+    LINES = frozenset(("body", "br", "div", "li", "tr"))
+    PARAGRAPHS = frozenset("blockquote h1 h2 h3 h4 h5 h6 hr ol p pre table ul".split())  # with an empty line around
+    HIDDEN = frozenset(("script", "style", "title"))
+
+    def __init__(self, html: str):
+        super().__init__()  # decodes &nbsp; and the like
+        self.lines: list[str] = []
+        self.parts: list[str] = []  # of the current line
+        self.hidden = self.quoted = self.pre = 0
+        self.feed(html)
+        self.close()
+        self._end_line()
+
+    def _end_line(self, tag: str = "") -> None:
+        line = "".join(self.parts)
+        line = line.rstrip() if self.pre else " ".join(line.split())
+        if line:
+            self.lines.append("> " * min(self.quoted, 20) + line)
+        if (tag in self.PARAGRAPHS or (tag == "br" and not line)) and self.lines and self.lines[-1]:
+            self.lines.append("")
+        self.parts.clear()
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.LINES or tag in self.PARAGRAPHS:
+            self._end_line(tag)
+        if tag in ("td", "th"):
+            self.parts.append(" ")
+        self.quoted += tag == "blockquote"
+        self.pre += tag == "pre"
+        self.hidden = 0 if tag == "body" else self.hidden + (tag in self.HIDDEN)
+
+    def handle_endtag(self, tag):
+        if tag in self.LINES or tag in self.PARAGRAPHS:
+            self._end_line(tag)
+        self.quoted = max(self.quoted - (tag == "blockquote"), 0)
+        self.pre = max(self.pre - (tag == "pre"), 0)
+        self.hidden = max(self.hidden - (tag in self.HIDDEN), 0)
+
+    def handle_data(self, data):
+        if self.hidden:
+            return
+        *full, rest = data.split("\n") if self.pre else [data]
+        for line in full:
+            self.parts.append(line)
+            self._end_line("br")
+        self.parts.append(rest)
+
+    def __str__(self) -> str:
+        return "\n".join(self.lines).strip("\n")
 
 
 def import_eml(ws: Workspace, paths: list[str], force: bool = False, log=print) -> dict:
@@ -105,7 +160,7 @@ def _import_file(ws: Workspace, index: JsonlIndex, f: Path, force: bool) -> str:
         (files_dir / "body.html").write_text(html_text, encoding="utf-8", newline="\n")
         meta["html_file"] = ws.rel(files_dir / "body.html")
         if body_part is html_part:
-            body = re.sub(r"<[^>]+>", " ", body)
+            body = str(_HtmlText(html_text))
     atts = []
     # walk() rather than iter_attachments(): inline images live inside multipart/related.
     parts = [

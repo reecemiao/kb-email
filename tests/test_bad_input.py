@@ -186,3 +186,51 @@ def test_a_mail_file_that_cannot_be_imported_is_reported(ws, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "2.eml: " in out and "typo.eml: FileNotFoundError" in out and "2 file(s) FAILED" in out
     assert sorted(r["subject"] for r in message_index(ws).all()) == ["1", "3"]
+
+
+HTML_MAIL = """<html><head><title>Mail</title><style>p.x { color: red }</style></head><body>
+<p class="x">Pay<b>ment</b>&nbsp;&amp; terms:<br>40&nbsp;&euro; per
+unit</p><!-- [if mso]>junk<![endif] --><table><tr><th>step</th><th>owner</th></tr>
+<tr><td>freeze</td><td>Mia</td></tr></table><pre>ERROR 1
+    at line 2</pre>
+<div>On Thu, Jul 30, 2026 at 3:48 PM Dan &lt;dan@x.com&gt; wrote:</div><blockquote><div>How much?</div></blockquote>
+<div>See above.</div></body></html>"""
+
+
+def test_a_mail_with_only_html_is_read_as_text(ws, tmp_path):
+    _eml(tmp_path / "1.eml", "; charset=utf-8", HTML_MAIL.encode(), kind="html")
+    import_eml(ws, [str(tmp_path)], log=quiet)
+    (rec,) = message_index(ws).all()
+    assert read_message(ws, rec)[1].strip().split("\n") == [
+        "Payment & terms:",
+        "40 € per unit",
+        "",
+        "step owner",
+        "freeze Mia",
+        "",
+        "ERROR 1",
+        "    at line 2",
+        "",
+        "On Thu, Jul 30, 2026 at 3:48 PM Dan <dan@x.com> wrote:",
+        "",
+        "> How much?",
+        "",
+        "See above.",
+    ]
+
+
+def test_showing_an_unknown_message_is_a_short_error(ws, capsys):
+    assert main(["-w", str(ws.root), "show", "m0123456789a"]) == 1
+    assert capsys.readouterr().err == "unknown message/thread id m0123456789a\n"
+
+
+@pytest.mark.parametrize("updated", ["2026-02-30", "[" * 5000], ids=["impossible date", "nested brackets"])
+def test_one_bad_page_does_not_stop_the_wiki_commands(ws, capsys, updated):
+    ws.path("wiki/systems").mkdir(exist_ok=True)
+    ws.path("wiki/systems/billing.md").write_text("---\ntitle: Billing\n---\nBilling runs at night.", encoding="utf-8")
+    page = f"---\ntitle: Ledger\nupdated: {updated}\n---\nThe ledger closes after billing."
+    ws.path("wiki/systems/ledger.md").write_text(page, encoding="utf-8")
+    for command in (["status"], ["wiki", "lint"], ["wiki", "search", "billing"]):
+        assert main(["-w", str(ws.root), *command]) == 0
+    out = capsys.readouterr().out
+    assert "wiki/systems/billing.md" in out and "wiki/systems/ledger.md" in out

@@ -137,10 +137,9 @@ writes a `.gitignore` that tracks what you and Copilot authored:
 - `AGENTS.md`, `.github/`, `.vscode/`, `.githooks/`
 - your answers, image descriptions and Mermaid conversions under `review/`
 - the state that delta runs need on another machine: labels, KB choices, image descriptions,
-  the wiki manifest and snapshots, rules history
+  the wiki manifest and snapshots, the areas before each calibration
 
-The raw mail export (`data/`), generated queues (`work/`), the Teams token cache and
-images extracted from mail stay out.
+The raw mail export (`data/`), generated queues (`work/`) and images extracted from mail stay out.
 
 ```powershell
 kbmail git setup          # git init + pre-commit check that blocks mail exports, tokens and secrets
@@ -413,7 +412,7 @@ for linting and formatting (config in `pyproject.toml`), [pre-commit](https://pr
 on every commit.
 
 ```bash
-uv sync --all-extras          # .venv with runtime + Teams extras + dev group (pytest, ruff, pre-commit)
+uv sync --all-extras          # .venv with runtime + directory (LDAP) extra + dev group (pytest, ruff, pre-commit)
 uv run pre-commit install     # hooks for commit (ruff, uv-lock, file hygiene) and push (pytest)
 uv run pytest                 # tests
 uv run ruff check --fix . && uv run ruff format .
@@ -424,12 +423,15 @@ Add dependencies with `uv add <pkg>` (or `uv add --group dev <pkg>`) so `uv.lock
 `uv-lock` hook rejects commits where it isn't.
 
 The tests run the whole pipeline on generated `.eml` files. They write the result files Copilot
-would write, then check export de-duplication, labeling import, interactive review, rule
-validation/evaluation/snapshots, KB selection with questions, markitdown conversion (HTML tables,
+would write, then check export de-duplication, labeling import, interactive review, area
+calibration, KB selection with questions, markitdown conversion (HTML tables,
 docx, inline images, SVG), redaction, quoted history in English and Simplified Chinese headers
 (forwards keep what they forward, exported originals become pointers), image description flow, wiki
 delta queue with diffs, lint/decay, hybrid search, people statistics and triage. They also check that
 commands wait for each other (the workspace lock), that `kbmail review` keeps what a sync writes
 meanwhile, and that a failed or stale export shows up in `kbmail status`. The pywin32 exporter is
-tested against a fake Outlook object model. Real Outlook and the Graph (Teams) calls need Windows and a tenant, so test
-those on your machine.
+tested against a fake Outlook object model, directory lookups against ldap3's mock server. The tests never
+open your own Outlook; try changes to the export with the real one on your machine.
+
+GitHub Actions runs the tests on Windows and Linux for every pull request, and checks formatting, lint and the
+lockfile (`.github/workflows/ci.yml`).

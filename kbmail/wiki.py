@@ -37,7 +37,7 @@ from kbmail.textutil import (
     short_hash,
     slugify,
 )
-from kbmail.workspace import Workspace, WorkspaceError
+from kbmail.workspace import Workspace, WorkspaceError, read_file
 
 MANIFEST = "state/wiki_manifest.json"
 SNAPDIR = "state/wiki_snapshots"
@@ -158,6 +158,20 @@ def _snap(ws: Workspace, rel: str) -> Path:
 def _manifest(ws: Workspace) -> dict:
     """Without the absolute paths that earlier versions recorded: they could only show up as deleted files."""
     return {rel: v for rel, v in ws.load_json(MANIFEST, {}).items() if rel.startswith("raw/")}
+
+
+_MESSAGE_IDS_RE = re.compile(r"^message_ids:\n((?:- \S+\n?)+)", re.M)
+
+
+def ingested_messages(ws: Workspace) -> set[str]:
+    """Ids of the messages the wiki has: those in the ingested versions of the mail and chat files. A thread that got
+    new messages since is in the queue again, and the new ones are not among them."""
+    ids: set[str] = set()
+    for rel in _manifest(ws):
+        head = FRONTMATTER_RE.match(read_file(_snap(ws, rel)) or "")
+        if head and (m := _MESSAGE_IDS_RE.search(head[1])):
+            ids.update(line[2:] for line in m[1].splitlines())
+    return ids
 
 
 def compute_queue(ws: Workspace) -> dict[str, list[str]]:

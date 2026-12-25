@@ -339,6 +339,25 @@ schtasks /Create /SC DAILY /ST 08:30 /TN kbmail-sync /TR "cmd /c cd /d C:\kb && 
 
 When you next open VS Code, `/kb-sync` picks up the prepared queues.
 
+### See in Outlook what is in the knowledge base
+
+`kbmail kb tag` gives mail an Outlook category: **KB** when the wiki has it, **KB queued** when it is selected and
+waiting for `/kb-wiki-ingest`. Mail without one was skipped by Copilot, or nobody has looked at it yet. So when you
+read your mail and miss the category on something important, select that mail in Outlook and run:
+
+```powershell
+kbmail kb add
+```
+
+This puts the mail and its conversation into the knowledge base, whatever Copilot thought of it, also from a folder
+kbmail doesn't export. The next `/kb-wiki-ingest` takes it over. You can also give the id that `kbmail mail <words>`
+shows: `kbmail kb add m0123456789a`.
+
+With `outlook.tag: true` in `kbmail.yaml`, `kbmail sync`, `/kb-sync` and `kbmail kb add` keep the categories up to date.
+Try `kbmail kb tag --dry-run` first, or `--limit 3`; `--remove` takes them off again. kbmail only changes these two
+categories (`outlook.category_ingested`, `outlook.category_selected`). Yours stay as they are. Signed and encrypted
+mail gets none, because saving it from a program can damage the signature.
+
 ### Automations (VS Code Agents window)
 
 VS Code's [agent automations](https://code.visualstudio.com/docs/agents/run/automations) run a

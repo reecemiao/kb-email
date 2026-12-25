@@ -7,6 +7,7 @@ Unit of work = thread (Outlook conversation / Teams chat). A thread is
   kbmail kb import   -> state/kb_selection.json
   kbmail kb convert  -> work/convert/<thread>/thread.md   (markitdown + images + cleanup + redaction)
   kbmail kb assemble -> raw/...                           (front matter + the conversation; run by convert)
+  kbmail kb add      -> the user selects a mail that Copilot has skipped or not seen yet
 
 Raw files are built by kbmail alone: no Copilot step between selection and the wiki. Copilot reads a
 thread once, in /kb-wiki-ingest, where its episode page carries the summary, key points, action items
@@ -38,7 +39,7 @@ from kbmail.noise import render_clean
 from kbmail.records import fmt_people, fmt_person, message_index, read_body, read_message, threads
 from kbmail.redact import redact, redact_for_copilot
 from kbmail.textutil import compact, dump_frontmatter, now_iso, parse_frontmatter, short_hash, slugify
-from kbmail.wiki import redact_sources
+from kbmail.wiki import ingested_messages, redact_sources
 from kbmail.workspace import OTHERS, Workspace
 
 SELECTION = "state/kb_selection.json"
@@ -244,6 +245,10 @@ def import_select(ws: Workspace, log=print) -> dict:
                 log(f"  {name} line {n}: {e}")
                 continue
             entry["assessed_ids"] = b["ids"][tid]
+            if added := sel.get(tid, {}).get("added"):  # by the user: Copilot can leave out other messages, not these
+                entry |= {"decision": "select", "added": added}
+                if entry["messages"] != "all":
+                    entry["messages"] = list(dict.fromkeys([*entry["messages"], *added]))
             if all(sel.get(tid, {}).get(k) == v for k, v in entry.items()):
                 continue  # imported before; the file came back because of other lines
             sel[tid] = {**entry, "assessed_at": now_iso()}
@@ -266,6 +271,58 @@ def import_select(ws: Workspace, log=print) -> dict:
     then = "correct the lines above and import again" if stats["missing"] else "`kbmail kb convert`"
     log(f"KB selection imported: {stats}. Next: {then}.")
     return stats
+
+
+def where(ws: Workspace) -> dict[str, str]:
+    """The messages that are in the knowledge base ("ingested") or on their way there ("selected")."""
+    sel, conv = ws.load_json(SELECTION, {}), ws.load_json(CONVERTED, {})
+    states: dict[str, str] = {}
+    for tid, s in sel.items():
+        if s["decision"] == "select":
+            keep = s.get("messages") or "all"
+            ids = [i for i in s["assessed_ids"] if keep == "all" or i in keep]
+            states |= dict.fromkeys([*ids, *conv.get(tid, {}).get("message_ids", [])], "selected")
+    return states | dict.fromkeys(ingested_messages(ws), "ingested")
+
+
+def add(ws: Workspace, ids: list[str], log=print) -> list[str]:
+    """Select mail because the user says so, whatever Copilot decided about it. Takes ids of messages and threads. A
+    message comes with its whole conversation, unless Copilot has selected only parts of that. Returns unknown ids."""
+    sel, labels, states = ws.load_json(SELECTION, {}), load_labels(ws), where(ws)
+    by_thread = threads(ws)
+    thread_of = {m["id"]: tid for tid, msgs in by_thread.items() for m in msgs}
+    wanted: dict[str, list[str]] = {}
+    unknown = []
+    for i in dict.fromkeys(ids):
+        if i in thread_of:
+            wanted.setdefault(thread_of[i], []).append(i)
+        elif i in by_thread:
+            wanted[i] = [m["id"] for m in by_thread[i]]
+        else:
+            unknown.append(i)
+    for tid, mine in wanted.items():
+        msgs = [m for m in by_thread[tid] if m["id"] in mine or labels.get(m["id"], {}).get("source") != "noise"]
+        last = next(m for m in reversed(msgs) if m["id"] in mine)
+        what = f"{last.get('date', '')[:10]}  {last.get('subject', '')}"
+        if all(m in states for m in mine):
+            log(f"  {what}: already {'in the wiki' if states[last['id']] == 'ingested' else 'selected'}")
+            continue
+        e = {"title": "", "topics": [], **sel.get(tid, {})}
+        if e.get("decision") != "select":
+            # The area only decides about the folder in raw/, so labels that nobody has confirmed yet will do.
+            areas = [a for m in msgs for a in labels.get(m["id"], {}).get("labels", []) if a != OTHERS]
+            e |= {"decision": "select", "reason": "added by the user", "areas": list(dict.fromkeys(areas))}
+            e |= {"messages": "all", "attachments": "all"}
+        elif e["messages"] != "all":
+            e["messages"] = [*e["messages"], *mine]
+        seen = [m["id"] for m in msgs] if e["messages"] == "all" else mine
+        e["assessed_ids"] = list(dict.fromkeys([*e.get("assessed_ids", []), *seen]))
+        e["added"] = sorted({*e.get("added", []), *mine})  # see import_select()
+        sel[tid] = {**e, "assessed_at": now_iso()}
+        others = sum(m not in states for m in seen) - len(mine)
+        log(f"  {what}: added" + (f", with {others} more message(s) of the conversation" if others > 0 else ""))
+    ws.save_json(SELECTION, sel)
+    return unknown
 
 
 # ---------------------------------------------------------------- conversion
@@ -443,7 +500,7 @@ def _convert(ws: Workspace, force: bool, log) -> dict:
         if unchanged and (ws.path(CONVERT_DIR, tid, "thread.src.md").exists() or is_assembled(ws, prev)):
             stats["unchanged"] += 1
             continue  # (work/ is not in git: a fresh clone rebuilds unassembled threads here)
-        areas = (t or {}).get("areas") or (prev or {}).get("areas") or []
+        areas = (t or {}).get("areas") or (prev or {}).get("areas") or s.get("areas") or []
         target = (prev or {}).get("raw_target") or _raw_target(ws, tid, msgs, areas, s.get("title", ""))
         try:
             text, n = _thread_source(ws, reg, tid, s, msgs, areas)

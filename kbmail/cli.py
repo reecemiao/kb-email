@@ -111,7 +111,7 @@ def cmd_sync(args):
         # runs.json is in git and Copilot reads the status, and the text may quote a subject.
         problems.append({"step": step, "error": redact_for_copilot(ws, error)[:300]})
 
-    export_on = ws.opt(args.export, "sync.export")
+    export_on = use_outlook = ws.opt(args.export, "sync.export")
     within = ws.opt(args.skip_export_within, "sync.skip_export_within_hours") or 0
     if export_on and within > 0:
         # A VS Code automation (or a second scheduled task) right after the daily scheduled sync
@@ -152,6 +152,14 @@ def cmd_sync(args):
         attempt("directory lookup", directory_sync)
     attempt("people digest", lambda: people.build(ws))
     attempt("triage", lambda: assist.triage(ws))
+    if use_outlook and ws.cfg("outlook.tag"):
+
+        def tag():
+            from kbmail import outlook
+
+            return outlook.tag(ws)
+
+        attempt("Outlook categories", tag)
     ws.record_run("sync", problems=problems)
     print()
     print_status(ws)
@@ -260,6 +268,14 @@ def cmd_kb(args):
     from kbmail import kb
 
     ws = _ws(args)
+    if args.action in ("add", "tag"):
+        from kbmail.outlook import OutlookUnavailable
+
+        try:
+            return _kb_add(ws, args.ids) if args.action == "add" else _kb_tag(ws, args)
+        except OutlookUnavailable as e:
+            print(e, file=sys.stderr)
+            return 1
     result = {
         "prepare": lambda: kb.prepare_select(ws, args.batch_threads),
         "import": lambda: kb.import_select(ws),
@@ -271,6 +287,31 @@ def cmd_kb(args):
     if args.action == "convert":
         return 1 if result["failed"] else 0
     return 1 if args.action == "import" and result["missing"] else 0
+
+
+def _kb_add(ws: Workspace, ids: list[str]) -> int:
+    """The user puts a mail into the knowledge base; everything up to Copilot's part happens right away."""
+    from kbmail import kb, outlook, wiki
+
+    from_outlook = not ids
+    ids = ids or outlook.selected_mail(ws)
+    unknown = kb.add(ws, ids)
+    for i in unknown:
+        print(f"unknown message or thread id: {i}", file=sys.stderr)
+    if len(ids) > len(unknown):
+        kb.convert(ws)
+        waiting = sum(wiki.write_queue(ws).values())
+        if ws.cfg("outlook.tag"):
+            outlook.tag(ws)
+        if waiting:
+            print("Next: /kb-wiki-ingest in Copilot Chat, or the next automation run.")
+    return 1 if unknown or (from_outlook and not ids) else 0
+
+
+def _kb_tag(ws: Workspace, args) -> int:
+    from kbmail import outlook
+
+    return 1 if outlook.tag(ws, remove=args.remove, limit=args.limit, dry_run=args.dry_run)["failed"] else 0
 
 
 def cmd_images(args):
@@ -705,7 +746,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_calibrate)
 
     s = sub.add_parser("kb", help="knowledge-base selection and conversion")
-    s.add_argument("action", choices=["prepare", "import", "convert", "queue", "assemble", "status"])
+    s.add_argument("action", choices=["prepare", "import", "add", "convert", "queue", "assemble", "tag", "status"])
+    s.add_argument("ids", nargs="*", help="(add) message or thread ids; without any, the mail selected in Outlook")
+    s.add_argument("--dry-run", action="store_true", help="(tag) show what would change in Outlook, change nothing")
+    s.add_argument("--limit", type=int, help="(tag) change at most this many mails, the newest first")
+    s.add_argument("--remove", action="store_true", help="(tag) take kbmail's categories off all mail again")
     s.add_argument("--batch-threads", type=int, help="threads per batch (default: kb.select_batch_threads)")
     s.add_argument(
         "--force",
@@ -822,7 +867,9 @@ def main(argv=None) -> int:
     args, extra = parser.parse_known_args(argv)
     # argparse consumes a trailing `nargs="*"` positional (as empty) before options such as --config,
     # so words after the options arrive here. Hand them to the command's list positional.
-    target = next((n for n in ("email", "paths", "text", "names") if isinstance(getattr(args, n, None), list)), None)
+    target = next(
+        (n for n in ("email", "paths", "text", "names", "ids") if isinstance(getattr(args, n, None), list)), None
+    )
     if extra and target and not any(x.startswith("-") for x in extra):
         getattr(args, target).extend(extra)
     elif extra:

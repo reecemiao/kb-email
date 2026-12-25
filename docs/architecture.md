@@ -45,6 +45,7 @@ state/                      kbmail-owned state (JSON)
   index.jsonl               message ledger (id, thread, from/to, folder, attachments, path)
   calendar_index.jsonl
   export_state.json         per-folder watermarks (delta export)
+  outlook_tags.json         categories set in Outlook by `kbmail kb tag`
   labels.json               id -> labels, status (proposed|auto|confirmed), source, confidence, history
   label_batches.json        open labeling batches
   areas_history/            kbmail.yaml areas before each calibration
@@ -143,6 +144,24 @@ README.md                   workspace guide, incl. version control (what is trac
   saved as Outlook has it; `kb convert` removes the block again after converting it. Turn it off
   with `outlook.strip_join_info: false`. Mail exported before is cleaned when it is rendered for
   Copilot, `review` and `raw/`.
+
+## The knowledge base seen from Outlook
+
+`kb.where()` says which messages are in the knowledge base. "Ingested" are those in the version of the raw file that
+`kbmail wiki mark` has recorded (its snapshot), so a new mail in an ingested conversation counts as "selected" until
+the wiki has it, too. `kbmail kb tag` shows both states as Outlook categories:
+
+* Only mail whose state has changed is opened (`state/outlook_tags.json`), and only saved when its categories really
+  change. Categories that aren't kbmail's are never touched, and kbmail's own are left out of the export, because
+  area calibration looks for categories that predict an area.
+* A mail that was moved has a new EntryID. It is looked up by its Internet Message-ID in all mail folders, and the
+  index gets the new one. What isn't found, or can't be changed, is reported once and tried again when its state changes.
+* Mail that is signed, encrypted or has restricted permissions is left alone: saving it through the object model can
+  break the signature. When the categories of a mail can't be read, nothing is written.
+* Outlook separates categories with the list separator of the Windows regional settings, not always with a comma.
+
+`kbmail kb add` selects a mail on the user's word: it goes to `kb_selection.json` like a decision by Copilot, with its id
+under `added`. When the conversation goes on, Copilot assesses it again, but can't drop what the user has added.
 
 ## Labeling and area calibration
 
@@ -323,7 +342,8 @@ place to add one (e.g. a local sentence-transformers index) if the wiki grows pa
   tracking numbers are knowledge worth keeping. After "is", only a value with a digit or
   symbol counts as a password, so "the password is required" keeps its text.
 * Copilot instructions forbid sending content to external services and storing non-work personal data.
-* `kbmail` never sends mail. `draft-outlook` only saves to Drafts.
+* `kbmail` never sends mail. `draft-outlook` only saves to Drafts, and `kb tag` changes nothing but kbmail's own two
+  categories.
 * `kbmail questions ingest` and `kbmail directory` contact only hosts in `~/.kbmail/allowed_hosts.txt`
   (`kbmail/hosts.py`). Redirects are checked too, and LDAP referrals are not followed. The list can't be a setting,
   because Copilot can edit everything in the workspace.

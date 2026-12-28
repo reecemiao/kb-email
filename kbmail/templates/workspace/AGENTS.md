@@ -48,3 +48,15 @@ chats. Python (`kbmail` CLI) does all deterministic work; you do the reading, ju
   in their original script and add romanized aliases where useful.
 - If vision is disabled (`copilot.vision: false`, see `kbmail config show copilot`) do not try to
   interpret images; the user describes them in `review/images/descriptions.yaml`.
+
+## Asking the user
+
+- When a skill has the user choose or approve something, ask with the question tool (`askQuestions` in the Local
+  harness, `ask_user` in the Copilot harness and Copilot CLI): options to tick, and room for a comment. If you
+  have no such tool, ask the same in the chat and end your turn.
+- Ask from the main conversation: subagents can't reach the user.
+- Only the user's own answer counts. A question they skipped, or an automatic reply that they are not available
+  (Autopilot sends one), decides nothing: leave that step open and say so.
+- After the answer, run the `kbmail` command yourself instead of telling the user to type it. Commands that prompt
+  for input (`kbmail review`, `kbmail questions answer`, `kbmail images describe`, a directory password) are theirs
+  to run.

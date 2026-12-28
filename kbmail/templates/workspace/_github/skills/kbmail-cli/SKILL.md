@@ -49,7 +49,7 @@ Commands that change state wait for each other, so never run two kbmail commands
 |---|---|
 | `kbmail areas discover [--threads N]` | write `work/areas/DISCOVER.md`, a thread digest Copilot proposes areas from (`/kb-areas`) |
 | `kbmail areas import` / `kbmail areas list` | validate and number `work/areas/proposals.result.jsonl` / show the proposals |
-| `kbmail areas pick <numbers or names>... [--all] [--replace]` | write the chosen proposals into `kbmail.yaml` `areas` (added to the existing ones unless `--replace`) |
+| `kbmail areas pick <numbers or names>... [--all] [--replace]` | write the proposals the user chose (`/kb-areas` asks them) into `kbmail.yaml` `areas` (added to the existing ones unless `--replace`) |
 | `kbmail calibrate [status]` | agreement between Copilot's labels and the user's review since the last calibration; is one due? |
 | `kbmail calibrate prepare` | write `work/areas/CALIBRATE.md`: corrections, keyword evidence, candidate keywords (`/kb-calibrate`) |
 | `kbmail calibrate import [--note "..."] [--requeue]` | apply `work/areas/calibrate.result.jsonl` to `kbmail.yaml` `areas` (snapshot in `state/areas_history/`, entry in `config/areas_journal.md`); `--requeue` relabels unreviewed proposals |

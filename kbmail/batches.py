@@ -38,11 +38,6 @@ def _stamp(ws: Workspace, b: dict) -> int | None:
     return p.stat().st_mtime_ns if p.exists() else None
 
 
-def answered(ws: Workspace, state: dict) -> list[str]:
-    """Open batches with an answer to import: new, or corrected since the last import."""
-    return [n for n, b in state["open"].items() if (t := _stamp(ws, b)) is not None and t != b.get("rejected")]
-
-
 def rejected(ws: Workspace, state: dict) -> list[str]:
     """Open batches whose answer left items out or had bad lines, and nobody has corrected it yet."""
     return [n for n, b in state["open"].items() if b.get("rejected") and _stamp(ws, b) == b["rejected"]]

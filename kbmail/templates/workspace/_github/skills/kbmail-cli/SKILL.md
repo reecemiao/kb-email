@@ -5,7 +5,8 @@ user-invocable: false
 ---
 # kbmail CLI reference
 
-Run commands from the workspace folder (or set `KBMAIL_WORKSPACE`). Every option without a value
+You run these commands yourself, all but the ones marked *(user)*: those wait for input in the terminal, so the user
+runs them. Run commands from the workspace folder (or set `KBMAIL_WORKSPACE`). Every option without a value
 falls back to a setting (`kbmail config show` lists them with their `KBMAIL_*` names). Add `-h` to
 any command for details.
 
@@ -19,7 +20,7 @@ Commands that change state wait for each other, so never run two kbmail commands
 
 | command | what it does |
 |---|---|
-| `kbmail status [--json]` | counts, last runs, and the ordered "Next" list |
+| `kbmail status [--json]` | counts, last runs, and the ordered "Next" list: `Copilot:` items are yours, `User:` items the user's |
 | `kbmail config show [prefix]` | effective settings, their source (default / kbmail.yaml / environment) and variable name |
 | `kbmail sync [--no-export] [--skip-export-within HOURS]` | delta run of every deterministic step, then status; `--skip-export-within` skips Outlook when the last export is more recent |
 | `kbmail hook session-start` | JSON status context for the session-start hook (used by `.github/hooks/kbmail.json`) |
@@ -49,33 +50,35 @@ Commands that change state wait for each other, so never run two kbmail commands
 |---|---|
 | `kbmail areas discover [--threads N]` | write `work/areas/DISCOVER.md`, a thread digest Copilot proposes areas from (`/kb-areas`) |
 | `kbmail areas import` / `kbmail areas list` | validate and number `work/areas/proposals.result.jsonl` / show the proposals |
-| `kbmail areas pick <numbers or names>... [--all] [--replace]` | write the proposals the user chose (`/kb-areas` asks them) into `kbmail.yaml` `areas` (added to the existing ones unless `--replace`) |
+| `kbmail areas pick <names>... [--all] [--replace]` | write the proposals the user chose (`/kb-areas` asks them) into `kbmail.yaml` `areas` (added to the existing ones unless `--replace`) |
 | `kbmail calibrate [status]` | agreement between Copilot's labels and the user's review since the last calibration; is one due? |
 | `kbmail calibrate prepare` | write `work/areas/CALIBRATE.md`: corrections, keyword evidence, candidate keywords (`/kb-calibrate`) |
 | `kbmail calibrate import [--note "..."] [--requeue]` | apply `work/areas/calibrate.result.jsonl` to `kbmail.yaml` `areas` (snapshot in `state/areas_history/`, entry in `config/areas_journal.md`); `--requeue` relabels unreviewed proposals |
-| `kbmail label prepare [--batch-size N] [--limit N]` | label replies like their confirmed thread, then write `work/labeling/batch_NNN.md` for the rest |
+| `kbmail label prepare [--batch-size N] [--limit N]` | label replies like their confirmed thread, then write `work/labeling/batch_NNN.md` for the rest; running it again only adds what is new (`/kb-label`) |
 | `kbmail label import` | validate and import `*.result.jsonl`; a batch stays open until every message has a valid line |
 | `kbmail label counts` | label counts by status |
-| `kbmail review [--source proposed\|auto\|all] [--area A] [--order confidence\|date] [--accept-above X]` | interactive label confirmation (the user runs this) |
-| `kbmail review export-csv` / `import-csv` | review in Excel via `review/labels_review.csv` |
+| `kbmail review [--source proposed\|auto\|all] [--area A] [--order confidence\|date] [--accept-above X]` | *(user)* confirm labels one by one |
+| `kbmail review export-csv` / `kbmail review import-csv` | the same without a terminal: write the labels to confirm to `review/labels_review.csv` (decisions already in it are kept) / take over the column `decision`. It holds only what the user decided |
 
 ## Knowledge base
 
 | command | what it does |
 |---|---|
-| `kbmail kb prepare [--batch-threads N]` | write `work/kb_select/batch_NNN.md` for threads needing assessment |
+| `kbmail kb prepare [--batch-threads N]` | write `work/kb_select/batch_NNN.md` for threads needing assessment; running it again only adds what is new (`/kb-select`) |
 | `kbmail kb import` | import selection results (questions go to `review/questions.yaml`); a batch stays open until every thread has a valid line |
 | `kbmail kb add [<message-or-thread-id>...]` | the user puts mail into the knowledge base that was skipped or not assessed yet: selects its conversation and converts it, then `/kb-wiki-ingest` takes it over. Without an id: the mail selected in Outlook. Only when the user asks for it; what they add stays selected |
 | `kbmail kb tag [--dry-run] [--limit N] [--remove]` | show in Outlook which mail is in the knowledge base, with the categories `KB` (in the wiki) and `KB queued` (selected); other categories stay |
 | `kbmail kb convert [--force]` | markitdown conversion + images + boilerplate cleanup + redaction into `work/convert/`; `--force` applies changed cleanup or privacy settings to everything already in `raw/` |
 | `kbmail kb assemble [--force]` | build `raw/` files from the converted mail (run by `kb convert` and `images import`); `--force` rebuilds all |
 | `kbmail kb status` | counts |
-| `kbmail images status\|review\|describe\|import` | image descriptions workflow (`review/images/`) |
+| `kbmail images import` / `status` / `review` | take over what `review/images/descriptions.yaml` and the `.mmd` files say, and build the raw files that waited for it / counts / refresh the files in `review/images/` |
+| `kbmail images describe` | *(user)* describe the pending images one by one |
 | `kbmail images svg [--force]` | auto-convert pending SVGs (simple diagrams → `.mmd`, icons skipped, complex → `<id>.svg.md` digest) |
 | `kbmail svg2mermaid <file.svg> [-o out] [--digest]` | convert one SVG/.svgz; exit 0 = Mermaid, 3 = too complex (prints the digest) |
 | `kbmail questions list [--all]` | open questions |
 | `kbmail questions add "<question>" --context "<where>" --step <skill>` | record something you could not understand |
-| `kbmail questions answer` / `kbmail questions ingest [--no-fetch]` | user answers / turn answers into `raw/notes/` (+ fetch links into `raw/web/`, only from hosts in the user's `~/.kbmail/allowed_hosts.txt`) |
+| `kbmail questions ingest [--no-fetch]` | turn the answers in `review/questions.yaml` into `raw/notes/` (+ fetch links into `raw/web/`, only from hosts in the user's `~/.kbmail/allowed_hosts.txt`) |
+| `kbmail questions answer` | *(user)* answer the open questions one by one; they can also tell you the answers, and you write them into `answer` in `review/questions.yaml` |
 | `kbmail raw import` | convert files dropped in `raw/inbox/` into `raw/docs/*.md`; a new version of a document replaces it, another document with the same name gets its own file |
 
 ## Wiki
@@ -98,4 +101,4 @@ Commands that change state wait for each other, so never run two kbmail commands
 | `kbmail directory init` / `test` / `lookup <email>... [--view V]` / `sync [--refresh] [--limit N]` | corporate directory (LDAP/AD, settings in `config/directory.yaml`): create settings / check the connection / print one person / cache titles, departments, managers for the people digest; the server must be in the user's `~/.kbmail/allowed_hosts.txt` |
 | `kbmail triage [--days N]` | needs-reply / follow-up / meetings → `work/triage/TRIAGE.md` |
 | `kbmail style [-n N]` | my sent mail samples → `work/style/SAMPLES.md` |
-| `kbmail draft-outlook drafts/<file>.md` | save a draft into Outlook Drafts (never sends) |
+| `kbmail draft-outlook drafts/<file>.md` | save a draft into Outlook Drafts when the user wants it there (never sends) |

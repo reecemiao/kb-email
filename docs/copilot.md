@@ -9,7 +9,7 @@ differences between the harnesses are listed under [Copilot harness](#copilot-ha
 
 | file | role | notes |
 |---|---|---|
-| `AGENTS.md` | always-on instructions: folder contract, privacy, output formats, how to ask questions | cross-agent format, read by Local and Copilot harnesses |
+| `AGENTS.md` | always-on instructions: folder contract, privacy, output formats, who runs which command | cross-agent format, read by Local and Copilot harnesses |
 | `.github/skills/kb-*/SKILL.md` | one [agent skill](https://agentskills.io) per job, usable as `/kb-*` commands | the model also loads a skill on its own when the description matches the request |
 | `.github/skills/*/…` resources | `draft-template.md` | loaded only when the skill reaches that step |
 | `.github/skills/kbmail-cli/` | CLI reference | `user-invocable: false`: hidden from `/`, loaded when the model needs a command |
@@ -28,23 +28,29 @@ Use **Chat: Open Customizations** to see everything VS Code loaded. Right-click 
 
 ## Skills
 
-| skill | purpose |
-|---|---|
-| `/kb-start` | guided first run (manual only: `disable-model-invocation`) |
-| `/kb-sync` | delta run: `kbmail sync`, then every due queue |
-| `/kb-areas` | propose areas from a mail digest, ask you which to keep or change, then write them to `kbmail.yaml` (`kbmail areas pick`) |
-| `/kb-label` | label batches → `*.result.jsonl` |
-| `/kb-calibrate` | sharpen area descriptions and keywords from your label corrections; `kbmail calibrate import` writes them |
-| `/kb-select` | choose KB threads, raise questions |
-| `/kb-images` | describe images (vision on) |
-| `/kb-svg` | SVGs kbmail could not convert itself → Mermaid or description, from text digests (no vision needed) |
-| `/kb-wiki-ingest` | delta ingest into the wiki per `SCHEMA.md` |
-| `/kb-wiki-lint` | self-healing: links, stale pages, contradictions, duplicates |
-| `/kb-ask` | answer from the wiki with citations; crystallize good answers |
-| `/kb-people` | relationship inference → `wiki/people/` |
-| `/kb-style` | learn your writing style from Sent Items |
-| `/kb-draft` | draft a new mail or a reply |
-| `/kb-suggest` | what to send/answer now (from `kbmail triage`) |
+You type a skill, and Copilot runs the `kbmail` commands it needs. The last column is what remains for you.
+
+| skill | purpose | Copilot runs `kbmail …` | you |
+|---|---|---|---|
+| `/kb-start` | guided first run (manual only: `disable-model-invocation`) | `export` or `import-eml`, `teams paste`, `questions ingest`, `raw import`, and the skills below | give your addresses and settings; say when you are done with a step |
+| `/kb-sync` | delta run: everything `kbmail status` lists for Copilot | `sync`, `status`, `kb tag`, and the skills below | what `status` lists for `User:`; then say "done" |
+| `/kb-areas` | propose areas from a mail digest | `areas discover`, `areas import`, `areas pick` | choose or change them in a popup |
+| `/kb-label` | label mail and chats | `label prepare`, `label import`, `review export-csv`, `review import-csv` | confirm the labels: `kbmail review`, in Excel or in the chat |
+| `/kb-calibrate` | sharpen area descriptions and keywords from your label corrections | `calibrate prepare`, `calibrate import` | agree to the changes |
+| `/kb-select` | choose KB threads, raise questions | `kb prepare`, `kb import`, `kb convert`; `kb add` for a mail you want in | answer the questions |
+| `/kb-images` | describe images | `images import` | with vision off, describe them in `descriptions.yaml` or in the chat |
+| `/kb-svg` | SVGs kbmail could not convert itself → Mermaid or description, from text digests (no vision needed) | `images svg`, `images import` | |
+| `/kb-wiki-ingest` | delta ingest into the wiki per `SCHEMA.md` | `wiki queue`, `wiki mark`, `wiki lint` | |
+| `/kb-wiki-lint` | self-healing: links, stale pages, contradictions, duplicates | `wiki lint` | decide where it is unsure |
+| `/kb-ask` | answer from the wiki with citations; crystallize good answers | `wiki search`, `mail`, `show` | |
+| `/kb-people` | relationship inference → `wiki/people/` | `people build`, `people mark` | |
+| `/kb-style` | learn your writing style from Sent Items | `style` | |
+| `/kb-draft` | draft a new mail or a reply | `show`, `mail`, `wiki search`, `draft-outlook` | check it, and send it yourself |
+| `/kb-suggest` | what to send/answer now | `triage` | choose what to draft |
+
+Only the commands that wait for input in the terminal are yours: `kbmail review`, and if you like them better than the
+files, `kbmail questions answer` and `kbmail images describe`. Copilot never confirms a label itself, because area
+calibration measures it against your decisions.
 
 Skills replaced the earlier prompt files because prompt files only run in the Local harness, while
 skills work in every harness, appear as slash commands, and load their resources only when needed.
@@ -72,13 +78,13 @@ run there.
 
 1. Open the workspace and pick **KB Librarian** in the agent picker. The session-start hook has
    already given it the workspace state (in the Copilot harness, its first step is `kbmail status`).
-2. Type `/kb-sync` (or just "sync"). The agent runs `kbmail sync` and works through the queue. With
-   several batches it hands each one to a subagent, so the main conversation stays small.
-3. When it needs a decision, such as which areas to keep, a popup asks you: tick the options, type a comment
-   if you like, and it runs the `kbmail` command itself.
-4. When it reaches a step only you can do (label review, images without vision, questions), it stops
-   and says what to do. Run `kbmail review` in a terminal, then tell it to continue (or use the
-   **Continue the sync** handoff button in the Local harness).
+2. Type `/kb-sync` (or just "sync"). The agent runs `kbmail sync` and does every `Copilot:` item of `kbmail status`,
+   with all the commands that belong to it. With several batches it hands each one to a subagent, so the main
+   conversation stays small.
+3. At the end it says in one message what waits for you: labels to confirm, open questions, images to describe. Answer
+   questions right there in the chat, and run `kbmail review` in a terminal for the labels.
+4. Say "done" (or use the **Continue the sync** handoff button in the Local harness). It checks `kbmail status`
+   and goes on: the labels you confirmed lead to KB selection, conversion and the wiki.
 
 ## Vision on or off
 
@@ -86,8 +92,8 @@ Set `copilot.vision` in `kbmail.yaml` (or `KBMAIL_COPILOT__VISION`).
 
 * **Off** (common in enterprises): images are copied to `review/images/`, de-duplicated and filtered
   by size. `review/images/REVIEW.md` shows them in the Markdown preview next to their context. You
-  write descriptions in `descriptions.yaml` (or `kbmail images describe`), then run
-  `kbmail images import`. Mark irrelevant ones with `skip: true`.
+  write descriptions in `descriptions.yaml`, or tell Copilot in the chat what an image shows. Mark irrelevant ones with
+  `skip: true`. `/kb-images` and `/kb-sync` import what you have written.
 * **On:** `/kb-images` lets Copilot fill the same YAML.
 * **SVG either way, without vision:**
   1. `kbmail` converts what it can itself (`kbmail/svg2mermaid.py`). draw.io/diagrams.net exports
@@ -150,7 +156,7 @@ frontmatter with `version`, `id`, `name`, `description`, `schedule`, then the pr
 
 | file | schedule | prompt |
 |---|---|---|
-| `kbmail-delta.automation.md` | `50 8,13 * * MON-FRI` | `/kb-sync unattended`: `kbmail sync --skip-export-within 1`, then label, select + convert, SVG, wiki ingest, people |
+| `kbmail-delta.automation.md` | `50 8,13 * * MON-FRI` | `/kb-sync unattended`: `kbmail sync --skip-export-within 1`, then the `Copilot:` items of `kbmail status` (label, select + convert, SVG, wiki ingest), people |
 | `kbmail-weekly.automation.md` | `50 15 * * FRI` | `/kb-wiki-lint unattended`, then a status report |
 
 How they fit the delta process:
@@ -162,9 +168,10 @@ How they fit the delta process:
 * The morning run leaves label proposals for `kbmail review`. The 13:50 run then selects, converts
   and ingests the threads you confirmed in between.
 * `unattended` in the prompt switches the KB Librarian and `/kb-sync` to their unattended rules: no
-  questions, no waiting, no drafts, commits, pushes or web pages. Steps that belong to you (label
-  review, image descriptions without vision, `review/questions.yaml`, `/kb-areas`, `/kb-calibrate`) are
-  skipped and listed in the final report, which you read in the automation's **History**.
+  questions, no waiting, no drafts, commits, pushes or browsing. Answers and image descriptions you have already
+  written are taken over (links in answers only from hosts you allow, as always). What still needs you (label review,
+  open questions, images without vision, `/kb-areas`, `/kb-calibrate`) is listed in the final report, which you read
+  in the automation's **History**.
 
 What the files can't carry, and what to choose in the form after **Import Automation**:
 

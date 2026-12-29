@@ -1,36 +1,36 @@
 ---
 name: "kb-start"
-description: "Guided first run of a kbmail workspace: configure areas, export mail, label, review, area calibration, KB selection, images, questions, wiki, style. Use when the user sets up kbmail for the first time or asks how to get started."
+description: "Guided first run of a kbmail workspace: settings, mail export, areas, labels, KB selection, images, questions, people, wiki, writing style. Use when the user sets up kbmail for the first time or asks how to get started."
 disable-model-invocation: true
 ---
-Guide the user through the first full run of this workspace, one stage at a time. Before each stage run
-`kbmail status`, explain in two sentences what will happen, do it, and show the result. Pause for the
-user whenever a stage needs them (marked USER).
+Take the user through the first run, one stage at a time: say in two sentences what a stage is for, do it, show the
+result. You run every `kbmail` command. The user only does what is marked USER, and tells you when they are done.
+Before your first command, tell them: if VS Code asks whether you may run `kbmail`, **Always Allow** keeps it from asking
+again.
+`kbmail status` says which stage is next, also when they type `/kb-start` again on another day. As long as there is no
+mail, that is stage 1.
 
-1. Check `kbmail.yaml`: `me.emails` must be filled; if not, ask the user and edit the file. If `areas` still
-   has the `area1`/`area2` placeholders, ask: list the areas yourself (name + description + keywords; edit
-   the file), or let Copilot propose them from the mail after the export (step 3)? Ask whether Copilot
-   vision is allowed and set `copilot.vision`.
-2. Export: ask how many days, then run `kbmail export --days <n>` (default Inbox + Sent Items, no
-   subfolders; mention `--include-subfolders`, `--all-folders`, `--folder`). On non-Windows machines the
-   user can use `kbmail import-eml <folder>` instead.
-   Optional, Teams chats (docs/teams.md): the user opens a chat, presses Ctrl+A and Ctrl+C, then
-   runs `kbmail teams paste` (repeat per chat; copying a chat again adds only new messages).
-   Meeting transcripts and files shared in chats go into `raw/inbox/`.
-3. Areas, if the user chose proposals: follow `/kb-areas` (it asks the USER which to keep).
-   Labeling: `kbmail label prepare`, then follow `/kb-label` for every batch, then `kbmail label import`.
-4. USER: ask the user to run `kbmail review` in a terminal (interactive; or `kbmail review export-csv`
-   for Excel). Wait until they say they are done.
-5. Area calibration: if the user corrected many labels (`kbmail calibrate` says it is due), follow
-   `/kb-calibrate` so the next labeling pass gets the areas right.
-6. KB selection: `kbmail kb prepare`, follow `/kb-select`, `kbmail kb import`, `kbmail kb convert`.
-7. Images and diagrams: if `kbmail status` lists pending images, follow `/kb-svg` for SVGs; for bitmaps
-   follow `/kb-images` when vision is enabled, otherwise USER: fill `review/images/descriptions.yaml`
-   (preview in `review/images/REVIEW.md`) and run `kbmail images import`.
-8. USER: open questions in `review/questions.yaml` (answers, links to documentation). Then
-   `kbmail questions ingest`. The user may also drop documents into `raw/inbox/` and run `kbmail raw import`.
-9. Raw files: run `kbmail kb assemble` and check it reports no threads waiting for image descriptions.
-10. People: `kbmail people build`, then follow `/kb-people`.
-11. Wiki: `kbmail wiki queue`, follow `/kb-wiki-ingest`, then `kbmail wiki lint` and `/kb-wiki-lint`.
-12. Style: `kbmail style`, follow `/kb-style`.
-13. Finish: run `kbmail triage` and follow `/kb-suggest`. Explain the delta routine (`/kb-sync`).
+1. Settings: read `kbmail.yaml`, ask the USER in one message for what is missing, and write it into the file:
+   - `me.emails`: all their mail addresses
+   - `copilot.vision`: may Copilot look at images in their company? (`false` when they don't know)
+   - `areas`, as long as it has the placeholders `area1`/`area2`: do they want to list their areas now (name, one-line
+     description, keywords), or should you propose some from the mail (stage 3)?
+   - how many days of mail to start with (30 is usual)
+2. Export: run `kbmail export --days <n>`. It takes the Inbox and Sent Items without subfolders; `--include-subfolders`,
+   `--all-folders` and `--folder` take more. Without Outlook on this machine, ask for a folder of saved `.eml` files
+   and run `kbmail import-eml <folder>`.
+   Optional, Teams chats: the USER opens a chat, presses Ctrl+A and Ctrl+C and tells you; you run `kbmail teams paste`.
+   One chat after the other; a chat copied again later adds only its new messages.
+3. Areas, if there are none yet: `/kb-areas` proposes some and asks the USER which to keep.
+4. Labels: `/kb-label`. The USER confirms them.
+5. Area calibration, if `kbmail status` lists it: `/kb-calibrate`.
+6. KB selection: `/kb-select`, which also converts the selected mail.
+7. Images and diagrams, if `kbmail status` lists any: `/kb-svg` and `/kb-images`. When vision is off, the USER describes
+   the images.
+8. Open questions: show them to the USER, who answers in the chat or in `review/questions.yaml`, also with links to
+   documentation. Write what they say in the chat word for word into `answer` there, then run `kbmail questions ingest`.
+   Their own documents and meeting transcripts go into `raw/inbox/`; then run `kbmail raw import`.
+9. People: `/kb-people`.
+10. Wiki: `/kb-wiki-ingest`, then `/kb-wiki-lint`.
+11. Style: `/kb-style`.
+12. Finish with `/kb-suggest`, and explain the routine: from now on they only type `/kb-sync`.

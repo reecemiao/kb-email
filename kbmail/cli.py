@@ -36,8 +36,8 @@ def cmd_init(args):
     )
     if not args.upgrade:
         print(
-            "Next: edit kbmail.yaml (me.emails, areas), open the folder in VS Code, select the KB Librarian "
-            "agent and type /kb-start."
+            "Next: open the folder in VS Code, select the KB Librarian agent and type /kb-start. It asks for your "
+            "settings and runs the first export."
         )
 
 
@@ -368,9 +368,9 @@ def cmd_questions(args):
     elif args.action == "ingest":
         questions.ingest(ws, fetch=ws.opt(args.fetch, "questions.fetch_links"))
     else:
-        for q in questions.load(ws):
-            if args.all or q.get("status") == "open":
-                print(f"{q['id']} [{q.get('status')}] {q['question']}  ({q.get('context', '')})")
+        qs = questions.load(ws)
+        for q in qs if args.all else questions.unanswered(qs):
+            print(f"{q['id']} [{q['status']}] {q['question']}  ({q.get('context', '')})")
 
 
 def cmd_raw(args):

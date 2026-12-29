@@ -6,7 +6,8 @@ Copilot labels mail only from each area's name, description and keywords. When t
 correcting those labels, the wording is the thing to fix. Change as little as needed: every change
 affects all labeling from now on.
 
-1. Run `kbmail calibrate prepare` (unless `work/areas/CALIBRATE.md` was just written) and read the
+1. If `work/areas/calibrate.result.jsonl` is already there, go on with step 4. Otherwise run
+   `kbmail calibrate prepare` (unless `work/areas/CALIBRATE.md` was just written) and read the
    whole file: the current areas, agreement per area, every correction with Copilot's reason, which
    area keywords appeared in the corrected mail, candidate keywords and earlier conclusions.
 2. Look for patterns, not single mistakes. Most of them are one of these:
@@ -24,10 +25,11 @@ affects all labeling from now on.
 3. Write `work/areas/calibrate.result.jsonl` as the Output section says: one line per changed area,
    with the whole new description and/or keyword list and a short `why`. At most 12 keywords per area.
    Keep descriptions to one line. If nothing should change, write the file empty.
-4. Show the user each change (old → new) and why. Ask before importing, because it rewrites the
-   `areas` in `kbmail.yaml`. Adjust the file if they want something different.
+4. Show the user each change (old → new) and why, and ask whether to apply it, because it rewrites the
+   `areas` in `kbmail.yaml`. Adjust the file if they want something different. If they want no change at all, empty
+   it and import that: calibration is then due again only after new corrections.
 5. Run `kbmail calibrate import --note "<one-line summary>"`. It validates (nothing changes if a line is
    bad: fix it and import again), snapshots the old areas to `state/areas_history/`, rewrites the
    `areas` block in `kbmail.yaml`, and appends the change to `config/areas_journal.md`. Add `--requeue`
    only if the user wants Copilot labels they haven't reviewed yet to be redone with the new areas.
-6. Next: `kbmail label prepare`, then `/kb-label`. Adding, renaming or removing areas is `/kb-areas`.
+6. `/kb-label` is next. Adding, renaming or removing areas is `/kb-areas`.

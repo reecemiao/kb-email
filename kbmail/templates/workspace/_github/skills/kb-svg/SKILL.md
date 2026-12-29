@@ -27,8 +27,8 @@ Open the raw SVG as text only for a detail the digest lacks, and read just the p
      and the trend. Use a Mermaid `xychart-beta` or `pie` only when the values are certain.
    - **Table or text layout**: transcribe it as a Markdown table or list in the description.
    - **Decoration** (logo, background, icon set): set `skip: true`.
-   - **Not understandable from text** (a drawing, a map, a photo-like illustration): leave the
-     description empty and add a question:
+   - **Not understandable from text** (a drawing, a map, a photo-like illustration): say so in the
+     description, with the texts it contains, so that the mail doesn't wait for it, and add a question:
      `kbmail questions add "What does diagram <id> show?" --context "<context from the YAML>" --step kb-svg`.
 4. Keep labels verbatim, in their original language.
 5. Run `kbmail images import` (it rebuilds the raw files that were waiting for these).

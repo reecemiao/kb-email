@@ -4,7 +4,7 @@ Copilot can't always see images (vision may be disabled by policy), so every
 image is copied to review/images/<id>.<ext> and described either by
   * the user  (copilot.vision: false)  -> edit review/images/descriptions.yaml
                                           or run `kbmail images describe`
-  * Copilot   (copilot.vision: true)   -> /kb-images prompt fills the same YAML
+  * Copilot   (copilot.vision: true)   -> /kb-images fills the same YAML
 SVGs go through kbmail.svg2mermaid first (`process_svgs`):
   * draw.io exports and simple box-and-arrow diagrams -> review/images/<id>.mmd
     automatically (status "mermaid", auto: true)
@@ -168,12 +168,17 @@ def write_review_files(ws: Workspace, reg: dict, vision: bool | None = None) -> 
             entry["why_not_automatic"] = "; ".join(img.get("svg_reasons", []))
         entries.append(entry)
     ws.save_yaml(DESC, entries)
-    who = "Copilot (/kb-images)" if vision else "you"
+    how = (
+        "Described by: **Copilot** (`/kb-images`)."
+        if vision
+        else "Described by: **you**. Fill `description` in `descriptions.yaml` (or set `skip: true`), then type "
+        "`/kb-images` in Copilot Chat: it imports them. In a terminal, `kbmail images describe` asks you for one after "
+        "the other."
+    )
     lines = [
         "# Images waiting for a description",
         "",
-        f"Described by: **{who}**. Fill `description` in `descriptions.yaml` (or set `skip: true`), "
-        "then run `kbmail images import`. Interactive alternative: `kbmail images describe`.",
+        how,
         "",
         "Good descriptions say what the image *means*: chart axes and trend, the architecture's boxes and arrows, "
         "the key numbers in a screenshot, and which system/screen it is.",
@@ -201,35 +206,38 @@ def write_review_files(ws: Workspace, reg: dict, vision: bool | None = None) -> 
         ]
         lines += [
             "",
-            "If one is wrong, fix its .mmd and run `kbmail kb assemble`; the raw file is rebuilt with it.",
+            "If one is wrong, fix its .mmd: the next `kbmail sync` or `kbmail kb assemble` puts it into the raw file.",
             "",
         ]
     ws.path(DIR, "REVIEW.md").write_text("\n".join(lines), encoding="utf-8", newline="\n")
     return {"pending": len(entries), "svg": len(svgs)}
 
 
+def described(ws: Workspace, reg: dict) -> dict[str, dict]:
+    """The pending images `import_descriptions` can resolve, and what it sets for each: somebody has written a
+    description or `skip: true` into the YAML file, or a Mermaid file (with or without touching the YAML)."""
+    entries = {e["id"]: e for e in ws.load_yaml(DESC, []) or [] if isinstance(e, dict) and e.get("id")}
+    out = {}
+    for iid, img in reg.items():
+        if img["status"] in RESOLVED:
+            continue
+        e = entries.get(iid, {})
+        text = str(e.get("description") or "").strip()
+        if e.get("skip"):
+            out[iid] = {"status": "skipped"}
+        elif ws.path(DIR, iid + ".mmd").exists():
+            out[iid] = {"status": "mermaid", "description": text}
+        elif text:
+            out[iid] = {"status": "described", "description": text}
+    return out
+
+
 def import_descriptions(ws: Workspace, log=print) -> dict:
     reg = load(ws)
     stats = {"described": 0, "skipped": 0, "mermaid": 0}
-    for e in ws.load_yaml(DESC, []) or []:
-        iid = e.get("id")
-        if iid not in reg or reg[iid]["status"] in RESOLVED:
-            continue
-        mmd = ws.path(DIR, iid + ".mmd")
-        if e.get("skip"):
-            reg[iid].update(status="skipped", resolved=now_iso())
-            stats["skipped"] += 1
-        elif mmd.exists():
-            reg[iid].update(status="mermaid", description=(e.get("description") or "").strip(), resolved=now_iso())
-            stats["mermaid"] += 1
-        elif (e.get("description") or "").strip():
-            reg[iid].update(status="described", description=e["description"].strip(), resolved=now_iso())
-            stats["described"] += 1
-    # Mermaid files written without touching the YAML also count.
-    for iid, img in reg.items():
-        if img["status"] == "pending" and ws.path(DIR, iid + ".mmd").exists():
-            img.update(status="mermaid", resolved=now_iso())
-            stats["mermaid"] += 1
+    for iid, new in described(ws, reg).items():
+        reg[iid].update(new, resolved=now_iso())
+        stats[new["status"]] += 1
     save(ws, reg)
     write_review_files(ws, reg)
     ws.record_run("images_import", **stats)
@@ -269,7 +277,7 @@ def interactive_describe(ws: Workspace, input_fn=input, out=print) -> dict:
             n += 1
         save(ws, reg)
     write_review_files(ws, reg)
-    out(f"Described {n} image(s).")
+    out(f"Described {n} image(s)." + (" Next: /kb-sync in Copilot Chat." if n else ""))
     return {"described": n}
 
 

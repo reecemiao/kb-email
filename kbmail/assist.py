@@ -206,5 +206,5 @@ def style_samples(ws: Workspace, n: int = 40, log=print) -> str:
     p = ws.path("work/style/SAMPLES.md")
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("\n".join(lines), encoding="utf-8", newline="\n")
-    log(f"Wrote {kept} sample(s) to {ws.rel(p)}. Next: /kb-style.")
+    log(f"Wrote {kept} sample(s) to {ws.rel(p)}. Next: /kb-style in Copilot Chat.")
     return ws.rel(p)

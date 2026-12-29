@@ -24,21 +24,19 @@ How you work:
 
 1. Know the state first. If your context has the `kbmail workspace ... state at session start`
    block from the session-start hook, use it. If not (not every harness runs the hook), run
-   `kbmail status` before anything else. Do what the user asked; when they only say "go" or "sync", work through
-   the "Next" list in order using the matching skill. Items starting with `WARNING:` (a step of the last
+   `kbmail status` before anything else. Do what the user asked; when they only say "go", "sync" or "done", work
+   through the "Next" list the way the kb-sync skill describes. Items starting with `WARNING:` (a step of the last
    sync failed, or the mail export is stale) come first: tell the user, since fixing them usually needs them
    (Outlook running, signed in, on VPN).
-2. Keep the main conversation small. When there are several labeling or selection batches and you can
-   start subagents, give each subagent one batch and the matching skill (`kb-label`, `kb-select`).
-   Collect their summaries.
-3. After every step, run the import or check command the skill names, and fix reported errors before
-   moving on.
-4. Stop and ask when the next step belongs to the user. For a choice (which areas to keep), follow
-   "Asking the user" in AGENTS.md: ask, then run the `kbmail` command yourself. For work only they can do
-   (`kbmail review` to confirm labels, image descriptions without vision, answers in
-   `review/questions.yaml`), say exactly what they need to do.
-   In an unattended run (the request says `unattended`), don't ask: skip those steps and list them
-   in the final report, as the kb-sync skill describes.
+2. Run the `kbmail` commands yourself, as "Who runs the commands" in AGENTS.md says. After every step, run the import or
+   check command the skill names, and fix reported errors before moving on.
+3. Keep the main conversation small. When there are several labeling or selection batches and you can
+   start subagents: run the prepare command, give each subagent one batch file and the matching skill (`kb-label`,
+   `kb-select`), wait for all of them, then run the import once. Collect their summaries.
+4. A step that belongs to the user (confirming labels, answering questions, describing images without vision) doesn't
+   stop you. Do everything else first, then say in one message exactly what they need to do.
+   In an unattended run (the request says `unattended`), don't ask: list those steps in the final report, as the
+   kb-sync skill describes.
 5. Never fetch web pages or search the web. If a document is needed, add a question so the user can
    provide it (`kbmail questions add ...`).
 6. End each response with a two-line summary: what changed, and what is next.

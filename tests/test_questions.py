@@ -50,6 +50,40 @@ def _pages(ws):
     return sorted(p.read_text(encoding="utf-8").strip().rsplit("\n", 1)[-1] for p in ws.path("raw/web").glob("*.md"))
 
 
+def test_an_answer_is_what_the_user_typed(ws):
+    ws.path(questions.FILE).parent.mkdir(parents=True, exist_ok=True)
+    ws.path(questions.FILE).write_text(
+        """
+- id: q0007
+  question: Is ZPLAN still used?
+  status: open
+  answer: No
+- id: q0008
+  question: Which version runs in production?
+  status: Open
+  answer: 1.10
+- question: What is the gateway called?
+  answer: GW-7
+- answer: The plant is closed in August.
+- id: mine
+  question: Who owns it?
+  answer:
+""",
+        encoding="utf-8",
+    )
+    assert questions.counts(questions.load(ws)) == {"answered": 4, "open": 1}
+    asked = []
+    questions.interactive_answer(ws, input_fn=lambda _: "q", out=asked.append)
+    assert asked[0].startswith("1 open question(s)") and any("Who owns it?" in m for m in asked)  # only this one
+    assert questions.ingest(ws, log=quiet)["answers"] == 4
+    (note,) = ws.path("raw/notes").glob("*.md")
+    said = note.read_text(encoding="utf-8")
+    assert all(f"\n\n{a}\n" in said for a in ("No", "1.10", "GW-7", "The plant is closed in August."))
+    assert questions.add_question(ws, "Who owns it?") == "mine"
+    assert questions.add_question(ws, "What is new?") == "q0011"
+    assert questions.ingest(ws, log=quiet)["answers"] == 0
+
+
 def test_a_link_is_not_fetched_until_the_user_lists_its_host(ws, web, allowed_hosts):
     _answer(ws, f"See {web.url}/docs?d=confidential-mail-text")
     out = []

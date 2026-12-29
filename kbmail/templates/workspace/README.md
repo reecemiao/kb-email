@@ -2,8 +2,8 @@
 
 A private knowledge base compiled from your Outlook mail, calendar and Teams chats by
 [kbmail](https://github.com/reecemiao/kb-email) and GitHub Copilot. Open this folder in VS Code,
-pick the **KB Librarian** agent and type `/kb-sync` (first time: `/kb-start`).
-`kbmail status` always says what is due next.
+pick the **KB Librarian** agent and type `/kb-sync` (first time: `/kb-start`). Copilot runs the `kbmail` commands and
+tells you what it needs from you. `kbmail status` always says what is due next.
 
 This file is refreshed by `kbmail init --upgrade`.
 

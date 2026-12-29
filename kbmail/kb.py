@@ -82,23 +82,25 @@ def eligible_threads(ws: Workspace) -> dict[str, dict]:
 # ---------------------------------------------------------------- selection
 
 
+def _unassessed(eligible: dict[str, dict], sel: dict) -> list[str]:
+    """Threads Copilot hasn't assessed as they are now: new ones, and those with new messages."""
+    known = {tid: set(s.get("assessed_ids", [])) for tid, s in sel.items()}
+    return [tid for tid, t in eligible.items() if not {m["id"] for m in t["messages"]} <= known.get(tid, set())]
+
+
 def prepare_select(ws: Workspace, batch_threads: int | None = None, log=print) -> list[str]:
     batch_threads = batch_threads or ws.cfg("kb.select_batch_threads", 8)
     sel = ws.load_json(SELECTION, {})
     state = batches.load(ws, SELECT_BATCHES)
     batches.recycle(ws, SELECT_BATCHES, state)
     in_open = {t for b in state["open"].values() for t in b["threads"]}
-    todo = []
-    for tid, t in eligible_threads(ws).items():
-        ids = {m["id"] for m in t["messages"]}
-        prev = sel.get(tid)
-        if tid in in_open:
-            continue
-        if prev and ids <= set(prev.get("assessed_ids", [])):
-            continue
-        todo.append((tid, t, prev))
+    eligible = eligible_threads(ws)
+    todo = [(tid, eligible[tid], sel.get(tid)) for tid in _unassessed(eligible, sel) if tid not in in_open]
     if not todo:
-        log("No threads need KB assessment.")
+        n = len(state["open"])
+        log(
+            f"No new threads to assess; {n} open batch(es) in {SELECT_DIR}/." if n else "No threads need KB assessment."
+        )
         return []
     chars = ws.cfg("kb.message_chars", 6000)
     hist = History.of(ws)
@@ -171,10 +173,7 @@ def prepare_select(ws: Workspace, batch_threads: int | None = None, log=print) -
         written.append(ws.rel(p))
     ws.save_json(SELECT_BATCHES, state)
     ws.record_run("kb_prepare", batches=len(written), threads=len(todo))
-    log(
-        f"Wrote {len(written)} KB selection batch(es) for {len(todo)} thread(s). "
-        "Next: /kb-select, then `kbmail kb import`."
-    )
+    log(f"Wrote {len(written)} KB selection batch(es) for {len(todo)} thread(s). Next: /kb-select in Copilot Chat.")
     return written
 
 
@@ -455,6 +454,16 @@ def convert(ws: Workspace, force: bool = False, log=print) -> dict:
         return _convert(ws, force, log)
 
 
+def _mail_for_raw(ws: Workspace, s: dict, thread: dict | None, prev: dict | None, index) -> tuple[list[dict], dict]:
+    """The mail of a selected thread its raw file is built from, and what to take over from that file as it is."""
+    msgs = thread["messages"] if thread else [index.get(i) for i in s["assessed_ids"] if index.get(i)]
+    keep = s.get("messages") or "all"
+    if keep != "all":
+        msgs = [m for m in msgs if m["id"] in keep or m["id"] not in s["assessed_ids"]]
+    kept = _kept_in_raw(ws, prev, index)
+    return [m for m in msgs if m["id"] not in kept.get("ids", [])], kept
+
+
 def _thread_source(ws: Workspace, reg: dict, tid: str, s: dict, msgs: list[dict], areas: list[str]) -> tuple[str, int]:
     """thread.src.md of one selected thread, and the number of redactions in it."""
     parts = [
@@ -484,14 +493,8 @@ def _convert(ws: Workspace, force: bool, log) -> dict:
     for tid, s in sel.items():
         if s["decision"] != "select":
             continue
-        t = all_threads.get(tid)
-        msgs = t["messages"] if t else [index.get(i) for i in s["assessed_ids"] if index.get(i)]
-        keep = s.get("messages") or "all"
-        if keep != "all":
-            msgs = [m for m in msgs if m["id"] in keep or m["id"] not in s["assessed_ids"]]
-        prev = conv.get(tid)
-        kept = _kept_in_raw(ws, prev, index)
-        msgs = [m for m in msgs if m["id"] not in kept.get("ids", [])]
+        t, prev = all_threads.get(tid), conv.get(tid)
+        msgs, kept = _mail_for_raw(ws, s, t, prev, index)
         if not msgs:
             stats["unchanged"] += bool(kept)
             continue
@@ -702,13 +705,27 @@ def assemble(ws: Workspace, force: bool = False, log=print) -> dict:
 
 
 def status(ws: Workspace) -> dict:
-    sel = ws.load_json(SELECTION, {})
-    conv = ws.load_json(CONVERTED, {})
-    open_b = ws.load_json(SELECT_BATCHES, {"open": {}})["open"]
+    """Counts of threads. `to_assess` is work for /kb-select, `to_convert` for `kb convert`; threads that wait for the
+    description of an image are in neither."""
+    sel, conv, reg = ws.load_json(SELECTION, {}), ws.load_json(CONVERTED, {}), imgs.load(ws)
+    eligible, index = eligible_threads(ws), message_index(ws)
+    selected = {tid: s for tid, s in sel.items() if s["decision"] == "select"}
+    assembled = {tid for tid, e in conv.items() if is_assembled(ws, e)}
+
+    def outdated(tid: str, s: dict) -> bool:
+        prev = conv.get(tid)
+        msgs, kept = _mail_for_raw(ws, s, eligible.get(tid), prev, index)
+        if not msgs:  # not exported here
+            return False
+        if not prev or prev.get("signature") != _signature(msgs, kept.get("ids", ())):
+            return True
+        return tid not in assembled and all(imgs.is_resolved(reg, i) for i in prev.get("images", []))
+
     return {
-        "selected": sum(1 for v in sel.values() if v["decision"] == "select"),
-        "skipped": sum(1 for v in sel.values() if v["decision"] == "skip"),
-        "open_batches": len(open_b),
+        "to_assess": len(_unassessed(eligible, sel)),
+        "selected": len(selected),
+        "skipped": len(sel) - len(selected),
+        "to_convert": sum(outdated(tid, s) for tid, s in selected.items()),
         "converted": len(conv),
-        "assembled": sum(1 for e in conv.values() if is_assembled(ws, e)),
+        "assembled": len(assembled),
     }

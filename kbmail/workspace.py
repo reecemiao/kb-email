@@ -272,6 +272,14 @@ def read_file(path: Path) -> str | None:
         return None
 
 
+def read_bytes(path: Path) -> bytes | None:
+    """The content of a file as it is, or None when there is no such file."""
+    try:
+        return _patiently(path, "read", path.read_bytes)
+    except FileNotFoundError:
+        return None
+
+
 def write_file(path: Path, text: str) -> None:
     """Replace a text file (UTF-8, LF) as a whole, so nobody ever finds half of it, not even after a crash."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -620,8 +628,20 @@ class Workspace:
         write_file(p, json.dumps(obj, ensure_ascii=False, indent=1, default=str))
         return p
 
-    def load_yaml(self, rel: str, default=None):
-        data = yaml.safe_load(read_file(self.path(rel)) or "")
+    def load_yaml(self, rel: str, default=None, as_text: bool = False):
+        """A YAML file the user or Copilot edits by hand, so what is wrong with it is said by line. With `as_text`,
+        a value is the text that stands there: `No` is not false, and `1.10` is not 1.1."""
+        try:
+            data = yaml.load(read_file(self.path(rel)) or "", yaml.BaseLoader if as_text else yaml.SafeLoader)
+        except UnicodeDecodeError as e:
+            raise WorkspaceError(f"{rel} is not UTF-8 text. Save it again with the encoding UTF-8.") from e
+        except yaml.YAMLError as e:
+            mark = getattr(e, "problem_mark", None)
+            where = f", line {mark.line + 1}" if mark else ""
+            raise WorkspaceError(
+                f"{rel} is not valid YAML{where}: {getattr(e, 'problem', None) or e}. "
+                "A text with a colon, # or quotes in it needs quotes around it."
+            ) from e
         return data if data is not None else copy.deepcopy(default)
 
     def save_yaml(self, rel: str, obj) -> Path:

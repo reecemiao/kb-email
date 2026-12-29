@@ -12,7 +12,7 @@ suggest which emails need attention, and draft replies in your own style.
   `/kb-select`, `/kb-wiki-ingest`, `/kb-draft`, ...). Each one reads a file kbmail
   prepared and writes a result file in a fixed format, which kbmail validates and imports. A **KB
   Librarian** custom agent ties them together, and a session-start hook gives it the current state.
-* **You** confirm labels, describe images when Copilot vision is off, and answer open questions.
+* **You** choose the areas, confirm labels, describe images when Copilot vision is off, and answer open questions.
 
 Nothing needs an API key: the only LLM is the Copilot you already have in VS Code.
 
@@ -207,10 +207,14 @@ variables, kbmail warns and you can move those settings into `kbmail.yaml`.
 
 ## First run, step by step
 
+In Copilot Chat you only type a `/kb-*` skill: it runs the `kbmail` commands it needs by itself, before and after its
+own work. `/kb-start` takes you through all the steps. You type a command yourself only where the table says "you", or
+to do a step without Copilot.
+
 | # | what | who | command / skill |
 |---|---|---|---|
 | 1 | Export mail + calendar for the last *n* days. Default: Inbox + Sent Items, subfolders skipped | kbmail | `kbmail export --days 30` (`--include-subfolders`, `--all-folders`, `--folder "Inbox/Projects"`, `--no-calendar`) |
-| 2 | Areas, if you didn't list them in `kbmail.yaml`: Copilot proposes topics from a digest of your busiest threads, you pick the ones to keep | Copilot + you | `kbmail areas discover` → `/kb-areas` → `kbmail areas pick 1 3 5` (writes them into `kbmail.yaml`) |
+| 2 | Areas, if you didn't list them in `kbmail.yaml`: Copilot proposes topics from a digest of your busiest threads, you choose the ones to keep | Copilot + you | `/kb-areas` asks in a popup which areas to keep, takes changes such as "merge billing into payments", and writes the result into `kbmail.yaml` (`kbmail areas pick`) |
 | 3 | Rough labeling into your areas + `others` | Copilot | `kbmail label prepare` → `/kb-label` → `kbmail label import` |
 | 4 | Confirm or correct every label | you | `kbmail review` (Enter = accept, `1,2` = set areas, `v` view, `b` back, `q` quit) or `kbmail review export-csv` / `import-csv` for Excel |
 | 5 | When you corrected many labels: sharpen the areas' descriptions and keywords so Copilot gets them right next time | Copilot + you | `kbmail calibrate prepare` → `/kb-calibrate` → `kbmail calibrate import` (rewrites `areas` in `kbmail.yaml`) |
@@ -388,8 +392,8 @@ Set up once:
 4. Press **Run now** once and read the result under **History**.
 
 Both prompts say `unattended`. The KB Librarian then never asks questions. It skips label review,
-image descriptions, questions and area calibration, and lists them in its final report. It doesn't
-draft, commit, push or fetch web pages. Local automations only run while VS Code is open and the
+image descriptions, questions, and choosing or calibrating areas, and lists them in its final report. It
+doesn't draft, commit, push or fetch web pages. Local automations only run while VS Code is open and the
 machine is awake. Keep the Task Scheduler job: it exports even when VS Code is closed, and a missed
 automation run is caught up only partly.
 

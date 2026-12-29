@@ -12,8 +12,9 @@
    depends on a particular LLM API, so the same contracts work with Copilot Chat, Copilot CLI, or any
    other agent.
 3. **Deltas everywhere.** Each stage keeps its own state, so a rerun only touches new or changed items.
-4. **Human in the loop where it matters.** Label confirmation, image descriptions without vision,
-   answers to open questions, relationship overrides.
+4. **Human in the loop where it matters.** Choosing the areas, label confirmation, image descriptions without
+   vision, answers to open questions, relationship overrides. The user decides and Copilot runs the commands: for a
+   choice, a skill asks with the question tool, then runs `kbmail` with the answer ("Asking the user" in `AGENTS.md`).
 5. **Private data stays in the workspace.** The tool repo holds no data. The workspace holds data,
    state and the agent customizations (skills, agent, hook).
 
@@ -192,8 +193,9 @@ area, how often it came with a wrong proposal), candidate keywords mined from al
 and the tail of `config/areas_journal.md`. `/kb-calibrate` writes one JSON line per changed area. `kbmail
 calibrate import` validates all lines before changing anything, snapshots the old areas to
 `state/areas_history/`, rewrites only the `areas` block of `kbmail.yaml`, appends a journal entry,
-drops unanswered labeling batches that carry the old area list, and (with `--requeue`) sends
-unreviewed Copilot proposals back to the queue. Thread labels never count, being copies of your own decisions.
+drops unanswered labeling batches that carry the old area list (`kbmail areas pick` does, too), and (with
+`--requeue`) sends unreviewed Copilot proposals back to the queue. Thread labels never count, being copies
+of your own decisions.
 
 ## Boilerplate cleanup
 

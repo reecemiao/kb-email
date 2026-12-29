@@ -12,7 +12,7 @@ me:
 # When you keep correcting its labels, `kbmail status` says area calibration is due: /kb-calibrate
 # then proposes better descriptions and keywords from your corrections.
 # Or leave the placeholders and let Copilot propose areas from your mail after the export:
-# `kbmail areas discover`, then /kb-areas, then `kbmail areas pick` writes your choice here.
+# /kb-areas asks which ones to keep and writes them here.
 areas:
   - name: area1
     description: "Replace with a one-line description of this area"

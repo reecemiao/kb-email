@@ -179,7 +179,7 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
     if not configured_areas(ws):
         log(
             "No areas to label into yet. Write them in kbmail.yaml `areas`, or let Copilot propose them from "
-            "your mail: `kbmail areas discover`, then /kb-areas."
+            "your mail: /kb-areas in Copilot Chat."
         )
         return []
     batch_size = batch_size or ws.cfg("labeling.batch_size", 40)

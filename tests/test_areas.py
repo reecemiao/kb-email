@@ -41,7 +41,7 @@ def test_placeholders_block_labeling_and_point_to_discovery(tmp_path, mailbox):
     assert [a["name"] for a in ws.areas] == ["area1", "area2"] and areas.configured_areas(ws) == []
     assert labels.prepare_batches(ws, log=quiet) == []  # no batches into placeholder areas
     nxt = collect(ws)["next"]
-    assert any("kbmail areas discover" in a for a in nxt)
+    assert any("No areas yet" in a and "/kb-areas" in a for a in nxt)
     assert not any("label prepare" in a for a in nxt)
 
 
@@ -77,7 +77,7 @@ def test_discover_import_pick_round_trip(tmp_path, mailbox):
     assert [(p["name"], p["n_threads"], p["n_messages"]) for p in props] == [("payments", 2, 3), ("infra", 1, 1)]
     assert props[0]["keywords"] == ["payment", "billing"]
     assert not collect(ws)["areas"]["result_ready"]
-    assert any("kbmail areas pick" in a for a in collect(ws)["next"])
+    assert any("/kb-areas" in a and "2 proposed area(s)" in a for a in collect(ws)["next"])
 
     assert areas.pick(ws, ["2"], out=quiet) == ["infra"]  # placeholders dropped, nothing else configured
     text = ws.path("kbmail.yaml").read_text(encoding="utf-8")
@@ -112,6 +112,34 @@ def test_rediscovery_skips_covered_threads_and_configured_names(tmp_path, mailbo
     _write_result(ws, [{"name": "payments", "description": "dup"}, {"name": "ops", "description": "Ops"}])
     assert areas.import_proposals(ws, log=quiet) == {"imported": 1, "errors": 0, "skipped": 1}
     assert areas.pick(ws, all_=True, out=quiet) == ["payments", "ops"]
+    areas.discover(ws, log=quiet)
+    assert not collect(ws)["areas"]["result_ready"]  # the file there answers the digest before this one
+
+
+def test_pick_drops_unanswered_batches_that_list_the_old_areas(tmp_path, mailbox):
+    ws = _template_ws(tmp_path, mailbox)
+    areas.discover(ws, log=quiet)
+    _write_result(ws, [{"name": "payments", "description": "Payments"}, {"name": "infra", "description": "Servers"}])
+    areas.import_proposals(ws, log=quiet)
+    areas.pick(ws, ["payments"], out=quiet)
+    answered, *unanswered = labels.prepare_batches(ws, batch_size=2, log=quiet)
+    assert len(unanswered) == 2
+    ids = ws.load_json(labels.BATCHES)["open"]["batch_001"]["ids"]
+    ws.path("work/labeling/batch_001.result.jsonl").write_text(
+        "\n".join(json.dumps({"id": i, "labels": ["payments"]}) for i in ids), encoding="utf-8"
+    )
+
+    areas.pick(ws, ["payments"], out=quiet)  # no new area: the batches are still right
+    assert all(ws.path(b).exists() for b in unanswered)
+
+    out = []
+    areas.pick(ws, ["infra"], out=out.append)
+    assert "Dropped 2 unanswered labeling batch(es) written with the old areas." in out
+    assert ws.path(answered).exists() and not any(ws.path(b).exists() for b in unanswered)
+    assert labels.import_results(ws, log=quiet)["imported"] == 2  # the answered one still counts
+    (again,) = labels.prepare_batches(ws, log=quiet)
+    text = ws.path(again).read_text(encoding="utf-8")
+    assert "`infra` - Servers" in text and "(3 messages)" in text  # the other mail, with the new area
 
 
 def test_pick_unknown_or_cancelled_changes_nothing(tmp_path, mailbox):

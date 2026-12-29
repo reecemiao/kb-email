@@ -23,7 +23,7 @@ from datetime import datetime
 import yaml
 
 from kbmail.areas import configured_areas, write_areas
-from kbmail.batches import read_answer
+from kbmail.batches import drop_unanswered, read_answer
 from kbmail.history import History
 from kbmail.labels import BATCHES, COPILOT, load_labels, save_labels
 from kbmail.noise import render_clean
@@ -228,7 +228,7 @@ def prepare(ws: Workspace, log=print) -> str | None:
     """Write work/areas/CALIBRATE.md: what Copilot got wrong since the last calibration, and why it might have."""
     areas = configured_areas(ws)
     if not areas:
-        log("No areas to calibrate yet: pick them first (`kbmail areas discover`, /kb-areas).")
+        log("No areas to calibrate yet: choose them first (/kb-areas in Copilot Chat).")
         return None
     labels = load_labels(ws)
     since = _since(ws)
@@ -411,18 +411,6 @@ def _diff(old: dict, new: dict) -> list[str]:
     return out
 
 
-def _drop_stale_batches(ws: Workspace) -> int:
-    """Open labeling batches nobody answered yet still carry the old area list: write them again later."""
-    state = ws.load_json(BATCHES, {"next": 1, "open": {}})
-    stale = [n for n, b in state["open"].items() if not ws.path(b["result"]).exists()]
-    for name in stale:
-        ws.path(state["open"][name]["file"]).unlink(missing_ok=True)
-        del state["open"][name]
-    if stale:
-        ws.save_json(BATCHES, state)
-    return len(stale)
-
-
 def import_result(ws: Workspace, note: str = "", requeue: bool = False, log=print) -> dict:
     """Apply Copilot's changes to kbmail.yaml `areas`, keep a snapshot and a journal entry.
 
@@ -465,7 +453,7 @@ def import_result(ws: Workspace, note: str = "", requeue: bool = False, log=prin
     _append_journal(ws, ag, since, diffs, changes, note)
     summary["changed"] = sorted(diffs)
     if diffs:
-        summary["stale_batches"] = _drop_stale_batches(ws)
+        summary["stale_batches"] = drop_unanswered(ws, BATCHES)
         labels = load_labels(ws)
         pending = [m for m, v in labels.items() if v.get("status") == "proposed" and v.get("source") == COPILOT]
         if requeue and pending:

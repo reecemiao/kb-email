@@ -93,14 +93,15 @@ def next_actions(ws: Workspace, s: dict) -> list[str]:
         out.append("Import Copilot's area proposals: `kbmail areas import`.")
     elif not ar["configured"] and ar["proposals"]:
         out.append(
-            f"Pick areas from {ar['proposals']} proposal(s): `kbmail areas list`, then `kbmail areas pick 1 3 ...`."
+            f"Copilot: run `/kb-areas` to ask which of the {ar['proposals']} proposed area(s) to keep "
+            "(or choose in a terminal: `kbmail areas pick`)."
         )
     elif not ar["configured"] and ar["digest"]:
         out.append("Copilot: run `/kb-areas` (proposes areas from work/areas/DISCOVER.md).")
     elif not ar["configured"]:
         out.append(
             "No areas yet: write them in kbmail.yaml `areas`, or let Copilot propose them from your mail "
-            "(after the export): `kbmail areas discover`, then `/kb-areas`."
+            "(after the export): `/kb-areas`."
         )
     if s["messages"] == 0:
         out.append("Export mail: `kbmail export --days 30` (Windows/Outlook) or `kbmail import-eml <folder>`.")

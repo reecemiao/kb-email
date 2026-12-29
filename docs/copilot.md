@@ -13,7 +13,7 @@ differences between the harnesses are listed under [Copilot harness](#copilot-ha
 | `.github/skills/kb-*/SKILL.md` | one [agent skill](https://agentskills.io) per job, usable as `/kb-*` commands | the model also loads a skill on its own when the description matches the request |
 | `.github/skills/*/…` resources | `draft-template.md` | loaded only when the skill reaches that step |
 | `.github/skills/kbmail-cli/` | CLI reference | `user-invocable: false`: hidden from `/`, loaded when the model needs a command |
-| `.github/agents/kb-librarian.agent.md` | **KB Librarian** custom agent | tools `read, edit, search, execute, todo, agent, askQuestions`, **no `web`**; handoff buttons (Local) for sync, wiki update, what needs a reply |
+| `.github/agents/kb-librarian.agent.md` | **KB Librarian** custom agent | tools `read, edit, search, execute, todo, agent, askQuestions, ask_user`, **no `web`**; handoff buttons (Local) for sync, wiki update, what needs a reply |
 | `.github/hooks/kbmail.json` | `sessionStart` hook → `kbmail hook session-start` | injects `kbmail status` (counts + ordered next actions, warnings about failed or stale exports first) as context; fails open. Not run by the Copilot harness yet, see [Copilot harness](#copilot-harness) |
 | `.github/instructions/*.instructions.md` | `applyTo: raw/**` / `wiki/**` rules | attached automatically when those files are edited |
 | `.github/automations/*.automation.md` | VS Code agent automations: daily delta run, weekly wiki upkeep | imported once in the Agents window, see [Automations](#automations) |
@@ -32,7 +32,7 @@ Use **Chat: Open Customizations** to see everything VS Code loaded. Right-click 
 |---|---|
 | `/kb-start` | guided first run (manual only: `disable-model-invocation`) |
 | `/kb-sync` | delta run: `kbmail sync`, then every due queue |
-| `/kb-areas` | propose areas from a mail digest; the user picks them (`kbmail areas pick`) |
+| `/kb-areas` | propose areas from a mail digest, ask you which to keep or change, then write them to `kbmail.yaml` (`kbmail areas pick`) |
 | `/kb-label` | label batches → `*.result.jsonl` |
 | `/kb-calibrate` | sharpen area descriptions and keywords from your label corrections; `kbmail calibrate import` writes them |
 | `/kb-select` | choose KB threads, raise questions |
@@ -53,13 +53,14 @@ skills work in every harness, appear as slash commands, and load their resources
 
 VS Code's **Copilot** harness (the Copilot SDK runtime that Copilot CLI also uses) replaces the
 deprecated **Local** harness, which is removed in February 2027. It loads `AGENTS.md`, the skills, the
-KB Librarian agent and the instructions files from the workspace. Three things differ from Local:
+KB Librarian agent and the instructions files from the workspace. Four things differ from Local:
 
 | what | Local | Copilot harness | what kbmail does |
 |---|---|---|---|
 | session-start hook | runs `.github/hooks/kbmail.json` | repository `sessionStart` hooks currently don't fire ([copilot-cli#1730](https://github.com/github/copilot-cli/issues/1730)) | without the hook's status block, AGENTS.md and the KB Librarian run `kbmail status` as their first step. `/kb-start` and `/kb-sync` get the status from their own commands either way |
 | `kbmail` auto-approve | `chat.tools.terminal.autoApprove` in `.vscode/settings.json` | workspace settings aren't applied; your **user** settings are | choose **Always Allow** for the `kbmail` prefix at the first prompt. VS Code saves it to your user settings, and later sessions don't ask |
 | handoff buttons | shown under the KB Librarian's replies | not supported | type `/kb-sync`, `/kb-wiki-ingest` or `/kb-suggest` instead |
+| popup questions (`/kb-areas`) | tool `askQuestions` | tool `ask_user`; a custom agent gets only the tools its file lists ([copilot-cli#1898](https://github.com/github/copilot-cli/issues/1898)) | the KB Librarian lists both names. Without the tool, it asks the same question in the chat |
 
 `kbmail hook session-start` prints both output shapes: a top-level `additionalContext` (Copilot
 harness, Copilot CLI) and `hookSpecificOutput.additionalContext` (Local). Once the runtime runs
@@ -73,7 +74,9 @@ run there.
    already given it the workspace state (in the Copilot harness, its first step is `kbmail status`).
 2. Type `/kb-sync` (or just "sync"). The agent runs `kbmail sync` and works through the queue. With
    several batches it hands each one to a subagent, so the main conversation stays small.
-3. When it reaches a step that needs you (label review, images without vision, questions), it stops
+3. When it needs a decision, such as which areas to keep, a popup asks you: tick the options, type a comment
+   if you like, and it runs the `kbmail` command itself.
+4. When it reaches a step only you can do (label review, images without vision, questions), it stops
    and says what to do. Run `kbmail review` in a terminal, then tell it to continue (or use the
    **Continue the sync** handoff button in the Local harness).
 
@@ -109,7 +112,8 @@ knowledge base never contains silent "[image]" holes.
 * Keep **Manual permissions** (the default) and auto-approve only `kbmail`: the workspace settings
   rule (Local), or **Always Allow** for `kbmail` at the first prompt (Copilot harness). Avoid
   **Allow all** / **Autopilot** on a mailbox workspace unless you trust every input: mail content is
-  untrusted text and could carry prompt-injection attempts.
+  untrusted text and could carry prompt-injection attempts. Autopilot also answers questions in your place;
+  the skills are told not to take that as your choice, so such a step stays open.
 * The KB Librarian has no web tools. `kbmail` itself fetches only links in `review/questions.yaml`, and only from
   hosts you list in `~/.kbmail/allowed_hosts.txt`. Copilot can edit the first file but not the second one without
   your approval. The server for `kbmail directory` and servers in network paths (`\\server\share`) have to be on the
@@ -159,8 +163,8 @@ How they fit the delta process:
   and ingests the threads you confirmed in between.
 * `unattended` in the prompt switches the KB Librarian and `/kb-sync` to their unattended rules: no
   questions, no waiting, no drafts, commits, pushes or web pages. Steps that belong to you (label
-  review, image descriptions without vision, `review/questions.yaml`, `/kb-calibrate`) are skipped and
-  listed in the final report, which you read in the automation's **History**.
+  review, image descriptions without vision, `review/questions.yaml`, `/kb-areas`, `/kb-calibrate`) are
+  skipped and listed in the final report, which you read in the automation's **History**.
 
 What the files can't carry, and what to choose in the form after **Import Automation**:
 

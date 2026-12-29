@@ -18,9 +18,9 @@ from collections import Counter
 
 import yaml
 
-from kbmail.batches import read_answer
+from kbmail.batches import drop_unanswered, read_answer
 from kbmail.history import History
-from kbmail.labels import NOISE, load_labels
+from kbmail.labels import BATCHES, NOISE, load_labels
 from kbmail.lock import workspace_lock
 from kbmail.noise import render_clean
 from kbmail.records import message_index, read_body, threads
@@ -31,6 +31,7 @@ from kbmail.workspace import CONFIG_NAME, OTHERS, Workspace, write_file
 DIGEST = "work/areas/DISCOVER.md"
 RESULT = "work/areas/proposals.result.jsonl"
 STATE = "state/area_discovery.json"
+NO_PROPOSALS = "No proposals: run /kb-areas in Copilot Chat."
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 _PLACEHOLDER_RE = re.compile(r"^area\d+$")
 _TOP_KEY_RE = re.compile(r"^[^\s#-][^:]*:")
@@ -142,12 +143,11 @@ def discover(ws: Workspace, max_threads: int | None = None, preview: int | None 
     p = ws.path(DIGEST)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("\n".join(lines), encoding="utf-8", newline="\n")
-    ws.save_json(STATE, {"created": now_iso(), "threads": digest, "proposals": []})
+    rp = ws.path(RESULT)
+    old = rp.stat().st_mtime if rp.exists() else None  # the answer to an earlier digest is not a new one
+    ws.save_json(STATE, {"created": now_iso(), "threads": digest, "proposals": [], "result_mtime": old})
     ws.record_run("areas_discover", threads=len(picked), candidates=len(candidates))
-    log(
-        f"Wrote {DIGEST} ({len(picked)} of {len(candidates)} thread(s)). "
-        "Next: run /kb-areas in Copilot Chat, then `kbmail areas import`."
-    )
+    log(f"Wrote {DIGEST} ({len(picked)} of {len(candidates)} thread(s)). Next: run /kb-areas in Copilot Chat.")
     return ws.rel(p)
 
 
@@ -224,7 +224,7 @@ def import_proposals(ws: Workspace, log=print) -> dict:
         log(line)
     log(
         f"Imported {len(proposals)} proposal(s); {summary['errors']} bad line(s). "
-        "Next: pick the ones to keep with `kbmail areas pick <numbers or names>`."
+        "Next: the user chooses which to keep (/kb-areas asks them, or `kbmail areas pick` in a terminal)."
     )
     return summary
 
@@ -237,7 +237,7 @@ def format_proposals(ws: Workspace) -> list[str]:
     if current:
         lines.append("Configured areas: " + ", ".join(a["name"] for a in current))
     if not props:
-        lines.append("No proposals: run `kbmail areas discover`, then /kb-areas, then `kbmail areas import`.")
+        lines.append(NO_PROPOSALS)
         return lines
     for i, p in enumerate(props, 1):
         lines.append(f"[{i}] {p['name']}  ({p['n_threads']} thread(s), {p['n_messages']} msg(s)): {p['description']}")
@@ -312,7 +312,7 @@ def pick(
     """
     props = ws.load_json(STATE, {}).get("proposals") or []
     if not props:
-        out("No proposals: run `kbmail areas discover`, then /kb-areas, then `kbmail areas import`.")
+        out(NO_PROPOSALS)
         return None
     if all_:
         chosen = list(props)
@@ -351,10 +351,14 @@ def pick(
     kept = [] if replace else configured_areas(ws)
     names = {a["name"].lower() for a in kept}
     new = [*kept, *({k: p[k] for k in ("name", "description", "keywords")} for p in chosen if p["name"] not in names)]
+    changed = new != ws.areas
     with workspace_lock(ws, "areas pick"):
         write_areas(ws, new, "areas pick")
+        stale = drop_unanswered(ws, BATCHES) if changed else 0
         ws.record_run("areas_pick", picked=len(chosen), areas=len(new))
     out(f"kbmail.yaml areas: {', '.join(a['name'] for a in new)}.")
+    if stale:
+        out(f"Dropped {stale} unanswered labeling batch(es) written with the old areas.")
     used = {a for v in load_labels(ws).values() for a in v.get("labels") or []}
     if dropped := used - {a["name"] for a in new} - {OTHERS}:
         out(

@@ -66,6 +66,18 @@ def close(ws: Workspace, state_file: str, state: dict, name: str) -> None:
                 pass  # still open in an editor; nobody reads it again
 
 
+def drop_unanswered(ws: Workspace, state_file: str) -> int:
+    """Forget the open batches nobody has answered, because what they ask is out of date (a labeling batch carries the
+    area list). The next `prepare` writes their items again."""
+    state = load(ws, state_file)
+    stale = [n for n, b in state["open"].items() if _stamp(ws, b) is None]
+    for name in stale:
+        ws.path(state["open"].pop(name)["file"]).unlink(missing_ok=True)
+    if stale:
+        ws.save_json(state_file, state)
+    return len(stale)
+
+
 def recycle(ws: Workspace, state_file: str, state: dict) -> int:
     """Close the batches that will not be answered any more, so that `prepare` queues their open items again."""
     lost = [n for n, b in state["open"].items() if not ws.path(b["file"]).exists() and _stamp(ws, b) is None]

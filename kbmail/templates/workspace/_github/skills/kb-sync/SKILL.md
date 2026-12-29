@@ -12,6 +12,7 @@ Bring the workspace up to date, working only on deltas.
    - Exit code `3`: another kbmail command (usually the scheduled sync) is running. Wait for it and
      run `kbmail sync` again; don't run kbmail commands in parallel.
 2. Work through the "Next" list from the status output, in order, using the matching skill:
+   - no areas yet, or proposed areas to choose from → `/kb-areas` (labeling needs them)
    - labeling batches → `/kb-label`, then `kbmail label import`
    - proposed labels → ask the user to run `kbmail review` (only the new proposals are shown); also
      suggest spot-checking thread labels with `kbmail review --source auto` now and then
@@ -35,8 +36,8 @@ scheduled Copilot CLI run), nobody is there to answer. Then:
   hour ago, Outlook isn't asked again.
 - Never ask questions or wait for an answer. Everything that belongs to the user is skipped and
   listed in the final report: `kbmail review`, image descriptions without vision, answers in
-  `review/questions.yaml`, and `/kb-calibrate` (it rewrites the areas every future label depends on,
-  so it runs in an interactive session where the user approves it).
+  `review/questions.yaml`, and `/kb-areas` and `/kb-calibrate` (they change the areas every future label
+  depends on, so they run in an interactive session where the user decides).
 - Do the rest as usual: `/kb-label`, `/kb-select` with `kbmail kb convert`, `/kb-svg`, `/kb-images`
   (vision on), `/kb-wiki-ingest`, `/kb-people`, `/kb-wiki-lint`, and step 5. In `/kb-wiki-lint`, a contradiction
   or duplicate you are not sure about goes into the report instead of a question.

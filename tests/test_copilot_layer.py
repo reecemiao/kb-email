@@ -2,6 +2,7 @@
 
 import json
 import re
+import shlex
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,19 @@ def test_agent_hook_and_instructions(ws_root):
     assert hook["version"] == 1 and hook["hooks"]["sessionStart"][0]["command"] == "kbmail hook session-start"
     for p in (ws_root / ".github/instructions").glob("*.instructions.md"):
         assert parse_frontmatter(p.read_text(encoding="utf-8"))[0]["applyTo"]
+
+
+def test_areas_are_chosen_in_a_question_and_written_by_the_agent(ws_root):
+    # The question tool has a different name in each harness, and an agent gets only the tools its file lists.
+    meta, _ = parse_frontmatter((ws_root / ".github/agents/kb-librarian.agent.md").read_text(encoding="utf-8"))
+    assert {"vscode/askQuestions", "ask_user"} <= set(meta["tools"])
+    skill = _skills(ws_root)["kb-areas"][1]
+    assert '"Asking the user" in `AGENTS.md`' in skill
+    assert "\n## Asking the user\n" in (ws_root / "AGENTS.md").read_text(encoding="utf-8")
+    commands = [shlex.split(c) for c in re.findall(r"`kbmail ([^`]+)`", skill)]
+    assert ["areas", "import"] in commands and any(c[:2] == ["areas", "pick"] for c in commands)
+    for c in commands:
+        build_parser().parse_args(c)  # exits when the command doesn't exist
 
 
 def test_session_start_hook_outputs_context(ws_root, capsys, monkeypatch):

@@ -9,7 +9,7 @@ that reads chat messages (DLP). So kbmail imports what you bring over yourself:
 
 | what | how | effort |
 |---|---|---|
-| **Chats** | in the chat Ctrl+A, Ctrl+C, then `kbmail teams paste` | per chat |
+| **Chats** | in the chat Ctrl+A, Ctrl+C, then tell Copilot | per chat |
 | **Meeting transcripts** | download `.vtt` / `.docx`, drop into `raw/inbox/` | per meeting |
 | **Files shared in chats** | from OneDrive, drop into `raw/inbox/` | per file |
 
@@ -17,12 +17,8 @@ that reads chat messages (DLP). So kbmail imports what you bring over yourself:
 
 1. In Teams, open the chat, click into its messages, then press **Ctrl+A** and **Ctrl+C**.
    Scroll up first if you want older messages: only what Teams has loaded gets copied.
-2. Run:
-
-```powershell
-kbmail teams paste --dry-run     # optional: shows the chat's name and how many messages are new
-kbmail teams paste
-```
+2. Tell Copilot that you copied a chat. It runs `kbmail teams paste`, which says what it found. (With `--dry-run` it only
+   shows the chat's name and how many messages are new.)
 
 ```
   Jeff T B LI: 42 message(s) copied, 3 new, 39 already imported, 2026-11-24 to 2026-12-03
@@ -57,7 +53,7 @@ falls back to the file name). It also reads older copy formats: `[10/27/2026 9:3
 ## Meeting transcripts
 
 In the meeting's **Recap** (or the chat's Files/Recordings), download the transcript as `.vtt` or
-`.docx` and drop it into `raw/inbox/`. Then run `kbmail raw import`. A `.vtt` becomes
+`.docx` and drop it into `raw/inbox/`. The next `/kb-sync` converts it (`kbmail raw import`). A `.vtt` becomes
 `raw/docs/<name>.md` with speakers and timestamps, and the wiki ingests it like any other source
 (`/kb-wiki-ingest`). Next week's transcript with the same file name gets a file of its own.
 
@@ -70,8 +66,8 @@ A file shared in a chat is an ordinary document in OneDrive or SharePoint:
 - **Files others sent** are in their OneDrive and shared with you. Find them in the chat's
   **Files** tab, or in OneDrive under **Shared**, and download them.
 
-Copy the ones worth keeping into `raw/inbox/` and run `kbmail raw import`. They are converted like
-any other document and the wiki ingests them.
+Copy the ones worth keeping into `raw/inbox/`. The next `/kb-sync` converts them like any other document, and the wiki
+ingests them.
 
 ## Routes that don't work here
 

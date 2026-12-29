@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from kbmail import directory, hosts
+from kbmail import directory, hosts, kb, labels
 from kbmail.cli import PATH_ARGS, build_parser, main
 from kbmail.records import read_message
 from kbmail.status import collect
@@ -205,8 +205,13 @@ def test_the_certificate_file_of_the_directory_is_a_path_too(ldap, allowed_hosts
 def test_paths_in_state_files_and_front_matter_are_checked(ws, allowed_hosts, opened, capsys):
     """Copilot can edit these files, and kbmail opens what they name."""
     batch = {"file": "work/labeling/batch_001.md", "result": UNLISTED, "ids": []}
-    ws.save_json("state/label_batches.json", {"next": 2, "open": {"batch_001": batch}})
-    assert main(["-w", str(ws.root), "status"]) == 2 and "files.evil.example" in capsys.readouterr().err
+    for state_file, state, command in (
+        (labels.BATCHES, {"next": 2, "open": {"batch_001": batch}}, ["label", "import"]),
+        (kb.SELECT_BATCHES, {"next": 2, "open": {"batch_001": batch}}, ["kb", "prepare"]),
+        (kb.CONVERTED, {"t0123456789a": {"raw_target": UNLISTED, "signature": ""}}, ["status"]),
+    ):
+        ws.save_json(state_file, state)
+        assert main(["-w", str(ws.root), *command]) == 2 and "files.evil.example" in capsys.readouterr().err
     for path in (UNLISTED, r"\\?\UNC\files.evil.example\share\x", r"\\.\C:\..\UNC\files.evil.example\share\x"):
         with pytest.raises(WorkspaceError):
             read_message(ws, {"path": path})

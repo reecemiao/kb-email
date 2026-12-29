@@ -12,7 +12,8 @@ suggest which emails need attention, and draft replies in your own style.
   `/kb-select`, `/kb-wiki-ingest`, `/kb-draft`, ...). Each one reads a file kbmail
   prepared and writes a result file in a fixed format, which kbmail validates and imports. A **KB
   Librarian** custom agent ties them together, and a session-start hook gives it the current state.
-* **You** choose the areas, confirm labels, describe images when Copilot vision is off, and answer open questions.
+* **You** type a skill and decide: which areas to keep, whether the labels are right, what an image shows when Copilot
+  vision is off, and the answers to open questions. Copilot runs the `kbmail` commands.
 
 Nothing needs an API key: the only LLM is the Copilot you already have in VS Code.
 
@@ -50,10 +51,9 @@ kbmail init C:\kb               # creates your private workspace (config, skills
 when dependencies change). Then run `kbmail init C:\kb --upgrade` to refresh the workspace's skills,
 agent, hook and schema (your config and wiki pages are never overwritten).
 
-Edit `C:\kb\kbmail.yaml` (`me.emails`, `areas` with descriptions/keywords or leave them for Copilot to
-propose from your mail, `copilot.vision`), then open
-`C:\kb` in VS Code. In the Chat view, pick the **KB Librarian** agent and type `/kb-start`; Copilot
-walks you through the first run.
+Then open `C:\kb` in VS Code. In the Chat view, pick the **KB Librarian** agent and type `/kb-start`. Copilot asks for
+your mail addresses and the few other settings it needs, exports your mail, and walks you through the first run. (If you
+prefer, fill in `C:\kb\kbmail.yaml` yourself first: `me.emails`, `areas`, `copilot.vision`.)
 
 Requirements: Python 3.12+, classic Outlook desktop (the new WebView-based Outlook has no COM API),
 current VS Code with GitHub Copilot. Mail content is expected in English; headers and dates that
@@ -207,27 +207,31 @@ variables, kbmail warns and you can move those settings into `kbmail.yaml`.
 
 ## First run, step by step
 
-In Copilot Chat you only type a `/kb-*` skill: it runs the `kbmail` commands it needs by itself, before and after its
-own work. `/kb-start` takes you through all the steps. You type a command yourself only where the table says "you", or
-to do a step without Copilot.
+In Copilot Chat you only type a `/kb-*` skill. It runs the `kbmail` commands it needs by itself, before and after its
+own work, and `/kb-start` takes you through all the steps. The one command that is yours is `kbmail review`, because it
+asks you about every label.
 
-| # | what | who | command / skill |
+| # | what | who | how |
 |---|---|---|---|
-| 1 | Export mail + calendar for the last *n* days. Default: Inbox + Sent Items, subfolders skipped | kbmail | `kbmail export --days 30` (`--include-subfolders`, `--all-folders`, `--folder "Inbox/Projects"`, `--no-calendar`) |
-| 2 | Areas, if you didn't list them in `kbmail.yaml`: Copilot proposes topics from a digest of your busiest threads, you choose the ones to keep | Copilot + you | `/kb-areas` asks in a popup which areas to keep, takes changes such as "merge billing into payments", and writes the result into `kbmail.yaml` (`kbmail areas pick`) |
-| 3 | Rough labeling into your areas + `others` | Copilot | `kbmail label prepare` → `/kb-label` → `kbmail label import` |
-| 4 | Confirm or correct every label | you | `kbmail review` (Enter = accept, `1,2` = set areas, `v` view, `b` back, `q` quit) or `kbmail review export-csv` / `import-csv` for Excel |
-| 5 | When you corrected many labels: sharpen the areas' descriptions and keywords so Copilot gets them right next time | Copilot + you | `kbmail calibrate prepare` → `/kb-calibrate` → `kbmail calibrate import` (rewrites `areas` in `kbmail.yaml`) |
-| 6 | Pick threads with durable knowledge | Copilot | `kbmail kb prepare` → `/kb-select` → `kbmail kb import` |
-| 7 | Convert selected mail + attachments (markitdown) and build the `raw/` files (no Copilot step: the wiki episode page in step 10 is the summary) | kbmail | `kbmail kb convert` (also runs `kbmail kb assemble`) |
-| 8 | Images: vision **off** → you describe them in `review/images/descriptions.yaml` (preview `REVIEW.md`), vision **on** → `/kb-images`. SVGs: kbmail converts draw.io exports and simple box-and-arrow diagrams to Mermaid itself and skips icons; for the rest `/kb-svg` works from a text digest (no vision needed) | you / Copilot | `kbmail images import` (or `kbmail images describe`); `kbmail svg2mermaid <file>` for any SVG |
-| 9 | Answer what Copilot didn't understand; give links to documentation | you | edit `review/questions.yaml` (or `kbmail questions answer`), then `kbmail questions ingest` (fetches linked pages into `raw/web/`, from [hosts you allow](#hosts-kbmail-may-contact)). Drop your own documents into `raw/inbox/` → `kbmail raw import` |
-| 10 | Build the wiki (LLM Wiki v2: tiers, confidence, supersession, typed graph) | Copilot | `kbmail wiki queue` → `/kb-wiki-ingest` → `kbmail wiki lint` → `/kb-wiki-lint` |
-| 11 | Draft mail on a topic / reply to a message; get suggestions of what to send or answer | Copilot | `/kb-style` once; then `/kb-draft`, `/kb-suggest` (uses `kbmail triage`), `kbmail draft-outlook drafts/x.md` puts a draft in Outlook (never sends) |
-| 12 | Infer people and relationships. Optional: titles, departments and reporting lines from the corporate directory (LDAP/AD, [docs/directory.md](docs/directory.md)) | kbmail + Copilot | `kbmail directory sync` (optional) → `kbmail people build` → `/kb-people` (corrections in `config/people.yaml`) |
+| 1 | Export mail + calendar for the last *n* days. Default: Inbox + Sent Items, subfolders skipped | Copilot | `/kb-start` asks for the days and runs `kbmail export --days <n>`. Tell it when you want more: `--include-subfolders`, `--all-folders`, `--folder "Inbox/Projects"`, `--no-calendar` |
+| 2 | Areas, if you didn't list them in `kbmail.yaml`: Copilot proposes topics from a digest of your busiest threads, you choose the ones to keep | Copilot + you | `/kb-areas` asks in a popup which areas to keep, takes changes such as "merge billing into payments", and writes the result into `kbmail.yaml` |
+| 3 | Rough labeling into your areas + `others` | Copilot | `/kb-label` |
+| 4 | Confirm or correct every label | you | `kbmail review` in a terminal (Enter = accept, `1,2` = set areas, `v` view, `b` back, `q` quit). Or ask Copilot for the labels in Excel or in the chat; it takes your decisions over |
+| 5 | When you corrected many labels: sharpen the areas' descriptions and keywords so Copilot gets them right next time | Copilot + you | `/kb-calibrate` shows you the changes, and rewrites `areas` in `kbmail.yaml` when you agree |
+| 6 | Pick threads with durable knowledge | Copilot | `/kb-select` |
+| 7 | Convert selected mail + attachments (markitdown) and build the `raw/` files (the wiki episode page in step 10 is the summary) | Copilot | `/kb-select` does this at its end (`kbmail kb convert`) |
+| 8 | Images: vision **off** → you describe them in `review/images/descriptions.yaml` (preview `REVIEW.md`) or in the chat, vision **on** → Copilot does. SVGs: kbmail converts draw.io exports and simple box-and-arrow diagrams to Mermaid itself and skips icons; for the rest `/kb-svg` works from a text digest (no vision needed) | you / Copilot | `/kb-images`, `/kb-svg` |
+| 9 | Answer what Copilot didn't understand; give links to documentation | you | in the chat, or in `review/questions.yaml`. Copilot turns the answers into sources (`kbmail questions ingest`) and fetches linked pages from [hosts you allow](#hosts-kbmail-may-contact). Drop your own documents into `raw/inbox/` |
+| 10 | Build the wiki (LLM Wiki v2: tiers, confidence, supersession, typed graph) | Copilot | `/kb-wiki-ingest`, then `/kb-wiki-lint` |
+| 11 | Draft mail on a topic / reply to a message; get suggestions of what to send or answer | Copilot | `/kb-style` once; then `/kb-draft`, `/kb-suggest`. Copilot puts a draft into Outlook when you want it there (never sends) |
+| 12 | Infer people and relationships. Optional: titles, departments and reporting lines from the corporate directory (LDAP/AD, [docs/directory.md](docs/directory.md)) | Copilot | `/kb-people` (corrections in `config/people.yaml`) |
 
-`kbmail status` shows at any time what is done and the next action. `/kb-ask` answers questions from
-the wiki with citations and can file good answers back into it.
+`kbmail status` shows at any time what is done and what is next: `Copilot:` items are done by `/kb-sync`, `User:` items
+wait for you. `/kb-ask` answers questions from the wiki with citations and can file good answers back into it.
+
+Every step also works without Copilot running the commands: they are listed in the
+[command reference](kbmail/templates/workspace/_github/skills/kbmail-cli/SKILL.md), and `kbmail <command> -h` shows the
+options.
 
 ### Hosts kbmail may contact
 
@@ -293,7 +297,8 @@ and GPT-6 Astra 10×.
 
 ## Later runs: deltas only
 
-`kbmail sync` (or `/kb-sync` in Copilot, which runs it and then works through the queues):
+Type `/kb-sync`. It runs `kbmail sync`, does everything `kbmail status` lists for Copilot, and tells you at the end what
+waits for you. When you have done your part, say so ("done"), and it goes on. What happens in a run:
 
 * **(a) mail export:** each folder keeps a watermark (newest `ReceivedTime`) in
   `state/export_state.json`. The next export starts at the watermark minus `overlap_hours` and
@@ -347,15 +352,12 @@ When you next open VS Code, `/kb-sync` picks up the prepared queues.
 
 `kbmail kb tag` gives mail an Outlook category: **KB** when the wiki has it, **KB queued** when it is selected and
 waiting for `/kb-wiki-ingest`. Mail without one was skipped by Copilot, or nobody has looked at it yet. So when you
-read your mail and miss the category on something important, select that mail in Outlook and run:
-
-```powershell
-kbmail kb add
-```
+read your mail and miss the category on something important, select that mail in Outlook and tell Copilot: "add the
+selected mail to the knowledge base". Or describe the mail, and Copilot finds it.
 
 This puts the mail and its conversation into the knowledge base, whatever Copilot thought of it, also from a folder
-kbmail doesn't export. The next `/kb-wiki-ingest` takes it over. You can also give the id that `kbmail mail <words>`
-shows: `kbmail kb add m0123456789a`.
+kbmail doesn't export. The command behind it is `kbmail kb add`, for the selected mail or with the id that
+`kbmail mail <words>` shows (`kbmail kb add m0123456789a`).
 
 With `outlook.tag: true` in `kbmail.yaml`, `kbmail sync`, `/kb-sync` and `kbmail kb add` keep the categories up to date.
 Try `kbmail kb tag --dry-run` first, or `--limit 3`; `--remove` takes them off again. kbmail only changes these two
@@ -370,7 +372,7 @@ saved prompt on a schedule, so the Copilot half of the delta runs too, not only 
 
 | file | schedule | what it does |
 |---|---|---|
-| `kbmail-delta.automation.md` | weekdays 08:50 and 13:50 | `kbmail sync --skip-export-within 1` (no second Outlook export right after the scheduled task), then `/kb-label`, `/kb-select` + `kbmail kb convert`, `/kb-svg`, `/kb-wiki-ingest`, `/kb-people` |
+| `kbmail-delta.automation.md` | weekdays 08:50 and 13:50 | `/kb-sync` without you: `kbmail sync --skip-export-within 1` (no second Outlook export right after the scheduled task), then what `kbmail status` lists for Copilot: labels, KB selection, SVGs, wiki; and `/kb-people` |
 | `kbmail-weekly.automation.md` | Fridays 15:50 | `/kb-wiki-lint`, then a report of what is due |
 
 With the 08:30 scheduled task, the morning run has label proposals ready when you start work. Run
@@ -391,11 +393,11 @@ Set up once:
    Don't switch the automation to Autopilot or allow-all: mail is untrusted text.
 4. Press **Run now** once and read the result under **History**.
 
-Both prompts say `unattended`. The KB Librarian then never asks questions. It skips label review,
-image descriptions, questions, and choosing or calibrating areas, and lists them in its final report. It
-doesn't draft, commit, push or fetch web pages. Local automations only run while VS Code is open and the
-machine is awake. Keep the Task Scheduler job: it exports even when VS Code is closed, and a missed
-automation run is caught up only partly.
+Both prompts say `unattended`. The KB Librarian then never asks questions. It takes over answers and image descriptions
+you have already written, leaves what still needs you (label review, open questions, images, choosing or calibrating
+areas), and lists that in its final report. It doesn't draft, commit, push or browse the web. Local automations only run
+while VS Code is open and the machine is awake. Keep the Task Scheduler job: it exports even when VS Code is closed, and
+a missed automation run is caught up only partly.
 
 `kbmail sync` exits with 1 when a step fails (Outlook closed, VPN down, a mail or a hand-edited file it can't
 read). The other steps still run. A single mail or thread that fails is left out, named, and tried again next time.
@@ -412,12 +414,12 @@ The same pipeline works on Teams chats: each chat-day becomes one record (`sourc
 no automatic route here, because Graph, an Exchange Online mailbox and the Power Automate action
 that reads chats are all blocked. So:
 
-- **Copied chats:** in a chat, press Ctrl+A and Ctrl+C, then run `kbmail teams paste`. It finds the
-  chat's name and its messages in what was copied, and adds only messages it doesn't have yet, so
-  copying the same chat again later is safe. `kbmail teams import-text <file>` does the same
+- **Copied chats:** in a chat, press Ctrl+A and Ctrl+C, then tell Copilot that you copied a chat. It runs
+  `kbmail teams paste`, which finds the chat's name and its messages in what was copied, and adds only messages it
+  doesn't have yet, so copying the same chat again later is safe. `kbmail teams import-text <file>` does the same
   for copies saved to files.
 - **Meeting transcripts** (`.vtt`/`.docx`) and **files shared in chats** (from OneDrive) go into
-  `raw/inbox/` for `kbmail raw import`.
+  `raw/inbox/`; the next `/kb-sync` converts them.
 
 See [docs/teams.md](docs/teams.md) for details, and for the routes that are blocked and why.
 
@@ -452,7 +454,8 @@ docx, inline images, SVG), redaction, quoted history in English and Simplified C
 (forwards keep what they forward, exported originals become pointers), image description flow, wiki
 delta queue with diffs, lint/decay, hybrid search, people statistics and triage. They also check that
 commands wait for each other (the workspace lock), that `kbmail review` keeps what a sync writes
-meanwhile, and that a failed or stale export shows up in `kbmail status`. The pywin32 exporter is
+meanwhile, that `kbmail status` leads through every step and that a failed or stale export shows up there, and that
+the skills name only commands that exist. The pywin32 exporter is
 tested against a fake Outlook object model, directory lookups against ldap3's mock server. The tests never
 open your own Outlook; try changes to the export with the real one on your machine.
 

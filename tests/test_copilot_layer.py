@@ -7,9 +7,12 @@ from pathlib import Path
 
 import pytest
 
+from kbmail import status
 from kbmail.cli import build_parser, main
 from kbmail.textutil import parse_frontmatter
 from kbmail.workspace import init_workspace
+
+REPO = Path(__file__).parents[1]
 
 
 @pytest.fixture
@@ -63,17 +66,79 @@ def test_agent_hook_and_instructions(ws_root):
         assert parse_frontmatter(p.read_text(encoding="utf-8"))[0]["applyTo"]
 
 
-def test_areas_are_chosen_in_a_question_and_written_by_the_agent(ws_root):
-    # The question tool has a different name in each harness, and an agent gets only the tools its file lists.
+def _commands(text: str) -> list[list[str]]:
+    """The kbmail commands in a text, as words for the parser: `kbmail export --days <n>` -> export --days 1."""
+    found = (re.sub(r"<[^>]+>", "1", c) for c in re.findall(r"`kbmail ([^`]+)`", " ".join(text.split())))
+    return [shlex.split(c) for c in found if not c.startswith(("...", "workspace ..."))]
+
+
+def test_every_command_and_skill_that_is_named_exists(ws_root):
+    skills, commands = set(_skills(ws_root)), build_parser()._subparsers._group_actions[0].choices
+    files = [p for p in ws_root.rglob("*.md") if not p.is_relative_to(ws_root / "wiki")]
+    files += [Path(status.__file__), *(REPO / "docs").glob("*.md"), REPO / "README.md"]
+    for p in files:
+        text = p.read_text(encoding="utf-8")
+        named = set(re.findall(r"`/(kb-[a-z-]+)", text)) - {"kb-format"}  # the docs say what earlier versions did
+        assert named <= skills, f"{p}: {named - skills}"
+        if p.parent.name == "kbmail-cli" or p.is_relative_to(REPO / "docs") or p.name == "README.md":
+            continue  # there, `a|b` and `[--option]` show the choices
+        for words in _commands(text):
+            assert words[0] in commands, f"{p}: kbmail {words[0]}"
+            if len(words) > 1 and "{" not in " ".join(words):
+                _, extra = build_parser().parse_known_args(words)  # exits when it can't be run like this
+                assert not [x for x in extra if x.startswith("-")], f"{p}: kbmail {shlex.join(words)}"
+
+
+# What a skill runs by itself, in this order: the user types `/kb-...`, never one of these.
+RUNS = {
+    "kb-sync": ["sync", "status"],
+    "kb-start": ["export", "import-eml", "teams paste", "questions ingest", "raw import"],
+    "kb-areas": ["areas discover", "areas import", "areas pick"],
+    "kb-label": ["label prepare", "label import", "review export-csv", "review import-csv"],
+    "kb-calibrate": ["calibrate prepare", "calibrate import"],
+    "kb-select": ["kb prepare", "kb import", "kb convert", "kb add"],
+    "kb-images": ["images import"],
+    "kb-svg": ["images svg", "images import"],
+    "kb-wiki-ingest": ["wiki queue", "wiki mark", "wiki lint"],
+    "kb-wiki-lint": ["wiki lint"],
+    "kb-people": ["people build", "people mark"],
+    "kb-style": ["style"],
+    "kb-suggest": ["triage"],
+    "kb-draft": ["draft-outlook"],
+}
+ASKS_IN_THE_TERMINAL = {"review", "questions answer", "images describe"}  # Copilot can't run these
+
+
+@pytest.mark.parametrize("skill", RUNS)
+def test_a_skill_runs_the_commands_it_needs_by_itself(ws_root, skill):
+    commands = iter(" ".join(c) + " " for c in _commands(_skills(ws_root)[skill][1]))
+    for name in RUNS[skill]:
+        assert any(c.startswith(f"{name} ") for c in commands), f"{name} is missing, or comes too early"
+
+
+def test_only_the_main_conversation_runs_the_commands_of_a_batch(ws_root):
+    for skill, step in (("kb-label", "label prepare"), ("kb-select", "kb prepare")):
+        intro = _skills(ws_root)[skill][1].split("\n1. ")[0]
+        assert "do only step 2 for that batch" in " ".join(intro.split()), skill
+        assert f"\n1. Run `kbmail {step}`" in _skills(ws_root)[skill][1]
+
+
+def test_agents_md_says_who_runs_the_commands(ws_root):
+    text = (ws_root / "AGENTS.md").read_text(encoding="utf-8")
+    section = " ".join(text.split("\n## Who runs the commands\n")[1].split("\n## ")[0].split())
+    assert "`Copilot:` items" in section and "`User:` items" in section
+    assert all(f"`kbmail {c}`" in section for c in ASKS_IN_THE_TERMINAL)
+    agent = (ws_root / ".github/agents/kb-librarian.agent.md").read_text(encoding="utf-8")
+    assert '"Who runs the commands" in AGENTS.md' in agent
+
+
+def test_areas_are_chosen_with_the_question_tool(ws_root):
+    # It has a different name in each harness, and an agent gets only the tools its file lists.
     meta, _ = parse_frontmatter((ws_root / ".github/agents/kb-librarian.agent.md").read_text(encoding="utf-8"))
     assert {"vscode/askQuestions", "ask_user"} <= set(meta["tools"])
-    skill = _skills(ws_root)["kb-areas"][1]
-    assert '"Asking the user" in `AGENTS.md`' in skill
-    assert "\n## Asking the user\n" in (ws_root / "AGENTS.md").read_text(encoding="utf-8")
-    commands = [shlex.split(c) for c in re.findall(r"`kbmail ([^`]+)`", skill)]
-    assert ["areas", "import"] in commands and any(c[:2] == ["areas", "pick"] for c in commands)
-    for c in commands:
-        build_parser().parse_args(c)  # exits when the command doesn't exist
+    skills = {name: body for name, (_, body, _) in _skills(ws_root).items()}
+    assert "`askQuestions`" in skills["kb-areas"] and "`ask_user`" in skills["kb-areas"]
+    assert not [n for n, body in skills.items() if n != "kb-areas" and re.search("askQuestions|ask_user", body)]
 
 
 def test_session_start_hook_outputs_context(ws_root, capsys, monkeypatch):

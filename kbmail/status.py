@@ -1,14 +1,19 @@
-"""`kbmail status`: one place that says what has been done and what is due next."""
+"""`kbmail status`: one place that says what has been done and what is due next.
+
+Copilot and the user both follow the "Next" list, so each item says whose it is: `Copilot:` names the skill or command
+it runs by itself, `User:` what only the user knows or decides. An item must go away once that has been done.
+"""
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
 
-from kbmail import areas, batches, calibrate, images, kb, questions, wiki
-from kbmail.labels import BATCHES, label_counts, load_labels
+from kbmail import areas, calibrate, images, kb, questions, wiki
+from kbmail.labels import label_counts, load_labels
 from kbmail.records import calendar_index, message_index
 from kbmail.textutil import parse_dt
-from kbmail.workspace import Workspace
+from kbmail.workspace import Workspace, WorkspaceError
 
 # Steps of `kbmail sync` that depend on something outside the workspace, and what to check when one fails.
 OUTSIDE_STEPS = {
@@ -21,18 +26,21 @@ OUTSIDE_STEPS = {
 def collect(ws: Workspace) -> dict:
     index = message_index(ws)
     labels = load_labels(ws)
-    lab = label_counts(ws)
-    unlabeled = sum(1 for mid in index.items if mid not in labels)
-    lab_batches, sel_batches = batches.load(ws, BATCHES), batches.load(ws, kb.SELECT_BATCHES)
-    cal = calibrate.status(ws)
-    img = images.counts(ws)
-    img_pending = img.get("image:pending", 0)
-    svg_pending = img.get("svg:pending", 0)
-    q = questions.counts(ws)
+    damaged: list[str] = []
+
+    def by_hand(read, default):
+        """What is in a file the user edits. A typo in one must not hide everything else."""
+        try:
+            return read()
+        except WorkspaceError as e:
+            damaged.append(str(e))
+            return default
+
+    reg = images.load(ws)
+    described = by_hand(lambda: images.described(ws, reg), {})
+    undescribed = Counter(v["type"] for k, v in reg.items() if v["status"] == "pending" and k not in described)
+    qs = by_hand(lambda: questions.load(ws), [])
     kbs = kb.status(ws)
-    conv = ws.load_json(kb.CONVERTED, {})
-    unassembled = sum(1 for e in conv.values() if not kb.is_assembled(ws, e))
-    wq = wiki.status(ws)
     all_runs = ws.load_json("state/runs.json", {})
     runs = {k: v.get("last_run") for k, v in all_runs.items() if not k.startswith("_")}
     last_export = parse_dt(runs.get("export_mail"))
@@ -40,22 +48,19 @@ def collect(ws: Workspace) -> dict:
         "messages": len(index),
         "areas": areas.status(ws),
         "calendar_events": len(calendar_index(ws)),
-        "labels": lab,
-        "unlabeled": unlabeled,
-        "label_batches_open": len(lab_batches["open"]),
-        "label_results_ready": batches.answered(ws, lab_batches),
-        "label_results_rejected": batches.rejected(ws, lab_batches),
-        "calibration": cal,
+        "labels": label_counts(ws),
+        "unlabeled": sum(1 for mid in index.items if mid not in labels),
+        "calibration": calibrate.status(ws),
         "kb": kbs,
-        "kb_select_open": len(sel_batches["open"]),
-        "kb_select_results_ready": batches.answered(ws, sel_batches),
-        "kb_select_results_rejected": batches.rejected(ws, sel_batches),
-        "unassembled_threads": unassembled,
-        "images": img,
-        "images_pending": img_pending,
-        "svg_pending": svg_pending,
-        "questions": q,
-        "wiki": wq,
+        "unassembled_threads": kbs["converted"] - kbs["assembled"],
+        "images": images.counts(ws),
+        "images_pending": undescribed["image"],
+        "svg_pending": undescribed["svg"],
+        "images_described": len(described),
+        "questions": questions.counts(qs),
+        "links_ready": questions.links_ready(ws, qs),
+        "wiki": wiki.status(ws),
+        "damaged_files": damaged,
         "last_runs": runs,
         "sync_problems": (all_runs.get("sync") or {}).get("problems") or [],
         "export_age_days": (datetime.now().astimezone() - last_export).total_seconds() / 86400 if last_export else None,
@@ -81,85 +86,69 @@ def warnings(ws: Workspace, s: dict) -> list[str]:
             f"WARNING: no mail exported for {int(age)} days (last export {s['last_runs']['export_mail'][:16]}). "
             "Run `kbmail sync` or check the scheduled task and state/sync.log."
         )
-    return out
+    return out + [f"WARNING: {e}" for e in s["damaged_files"]]
 
 
 def next_actions(ws: Workspace, s: dict) -> list[str]:
     out = warnings(ws, s)
+    if s["messages"] == 0:
+        out.append(
+            "User: type `/kb-start` in Copilot Chat. It asks for your settings, exports the mail and leads through the "
+            "first run. (By hand: `kbmail export --days 30`, or `kbmail import-eml <folder>` without Outlook.)"
+        )
+        return out
     ar = s["areas"]
     if not ws.me_emails:
-        out.append("Edit kbmail.yaml: set `me.emails` (all your addresses).")
+        out.append("User: tell Copilot all your mail addresses (`/kb-start`), or set `me.emails` in kbmail.yaml.")
     if ar["result_ready"]:
-        out.append("Import Copilot's area proposals: `kbmail areas import`.")
+        out.append("Copilot: run `/kb-areas` (its proposals are written, but not imported yet).")
     elif not ar["configured"] and ar["proposals"]:
-        out.append(
-            f"Copilot: run `/kb-areas` to ask which of the {ar['proposals']} proposed area(s) to keep "
-            "(or choose in a terminal: `kbmail areas pick`)."
-        )
+        out.append(f"Copilot: run `/kb-areas` to ask which of the {ar['proposals']} proposed area(s) to keep.")
     elif not ar["configured"] and ar["digest"]:
         out.append("Copilot: run `/kb-areas` (proposes areas from work/areas/DISCOVER.md).")
     elif not ar["configured"]:
         out.append(
-            "No areas yet: write them in kbmail.yaml `areas`, or let Copilot propose them from your mail "
-            "(after the export): `/kb-areas`."
+            "Copilot: run `/kb-areas`. No areas yet: it proposes some from the mail and asks which to keep. (Or the "
+            "user writes them in kbmail.yaml `areas`.)"
         )
-    if s["messages"] == 0:
-        out.append("Export mail: `kbmail export --days 30` (Windows/Outlook) or `kbmail import-eml <folder>`.")
-        return out
     if not ar["configured"]:
         return out  # labeling and everything after it needs areas
-    if s["label_results_ready"]:
-        out.append(
-            f"Import Copilot labels: `kbmail label import` ({len(s['label_results_ready'])} result file(s) ready)."
-        )
-    elif s["label_results_rejected"]:
-        out.append(
-            f"Copilot: correct the result of {', '.join(s['label_results_rejected'])} in work/labeling/ "
-            "(`kbmail label import` lists what is wrong), then import again."
-        )
-    elif s["label_batches_open"]:
-        out.append(f"Copilot: run `/kb-label` ({s['label_batches_open']} batch(es) in work/labeling/).")
-    elif s["unlabeled"]:
-        out.append(f"{s['unlabeled']} unlabeled message(s): `kbmail label prepare`, then Copilot `/kb-label`.")
+    if s["unlabeled"]:
+        out.append(f"Copilot: run `/kb-label` ({s['unlabeled']} message(s) without a label).")
     if s["labels"].get("proposed"):
         out.append(
-            f"Review {s['labels']['proposed']} proposed label(s): `kbmail review` (or `kbmail review export-csv`)."
+            f"User: confirm {s['labels']['proposed']} proposed label(s) with `kbmail review` in a terminal, or let "
+            "Copilot show them in the chat or in Excel."
         )
     cal = s["calibration"]
     if cal["result_ready"]:
-        out.append("Apply Copilot's area calibration: `kbmail calibrate import`.")
+        out.append("Copilot: run `/kb-calibrate` (its changes to the areas are written, but not applied yet).")
     elif cal["due"]:
+        out.append(f"Copilot: run `/kb-calibrate` ({cal['why']}).")
+    kbs = s["kb"]
+    if kbs["to_assess"]:
+        out.append(f"Copilot: run `/kb-select` ({kbs['to_assess']} thread(s) to assess for the knowledge base).")
+    elif kbs["to_convert"]:
+        out.append(f"Copilot: run `kbmail kb convert` ({kbs['to_convert']} selected thread(s) not in raw/ yet).")
+    if s["images_described"]:
         out.append(
-            f"Calibrate the areas' descriptions and keywords ({cal['why']}): `kbmail calibrate prepare`, "
-            "then Copilot `/kb-calibrate`."
+            f"Copilot: run `kbmail images import` ({s['images_described']} image(s) described, not imported yet)."
         )
-    if s["kb_select_results_ready"]:
-        out.append("Import KB selection: `kbmail kb import`.")
-    elif s["kb_select_results_rejected"]:
-        out.append(
-            f"Copilot: correct the result of {', '.join(s['kb_select_results_rejected'])} in work/kb_select/ "
-            "(`kbmail kb import` lists what is wrong), then import again."
-        )
-    elif s["kb_select_open"]:
-        out.append(f"Copilot: run `/kb-select` ({s['kb_select_open']} batch(es) in work/kb_select/).")
     if s["svg_pending"]:
         out.append(f"Copilot: run `/kb-svg` ({s['svg_pending']} SVG(s) too complex for automatic Mermaid conversion).")
-    if s["images_pending"]:
-        who = (
-            "Copilot `/kb-images`"
-            if ws.cfg("copilot.vision")
-            else "you: review/images/REVIEW.md + `kbmail images import`"
-        )
-        out.append(f"{s['images_pending']} image(s) need descriptions ({who}).")
-    if s["questions"].get("open"):
+    if s["images_pending"] and ws.cfg("copilot.vision"):
+        out.append(f"Copilot: run `/kb-images` ({s['images_pending']} image(s) without a description).")
+    elif s["images_pending"]:
         out.append(
-            f"{s['questions']['open']} open question(s) in review/questions.yaml: "
-            "answer, then `kbmail questions ingest`."
+            f"User: describe {s['images_pending']} image(s) in review/images/descriptions.yaml "
+            "(they are shown in review/images/REVIEW.md), or tell Copilot what they show."
         )
-    if s["questions"].get("answered"):
-        out.append("Ingest answered questions: `kbmail questions ingest`.")
-    if s["unassembled_threads"] and not (s["images_pending"] or s["svg_pending"]):
-        out.append(f"Run `kbmail kb assemble` ({s['unassembled_threads']} converted thread(s) without a raw file).")
+    if n := s["questions"].get("answered"):
+        out.append(f"Copilot: run `kbmail questions ingest` ({n} answer(s) in review/questions.yaml).")
+    elif n := s["links_ready"]:
+        out.append(f"Copilot: run `kbmail questions ingest` ({n} link(s) from hosts the user has allowed since).")
+    if n := s["questions"].get("open"):
+        out.append(f"User: answer {n} open question(s), in review/questions.yaml or by telling Copilot.")
     w = s["wiki"]
     if w["queue_new"] or w["queue_changed"] or w["queue_deleted"]:
         out.append(
@@ -185,7 +174,8 @@ def hook_context(ws: Workspace) -> str:
         f"- copilot.vision: {str(bool(ws.cfg('copilot.vision'))).lower()}",
         "Next actions (in order):",
         *[f"{i}. {a}" for i, a in enumerate(s["next"], 1)],
-        "Use the matching /kb-* skill for each action and follow AGENTS.md.",
+        "This list is the state, not a request: do what the user asks. When that is a sync, run the skill or command "
+        "of each `Copilot:` item yourself; `User:` items are for the user alone. Follow AGENTS.md.",
     ]
     return "\n".join(lines)
 
@@ -199,7 +189,8 @@ def print_status(ws: Workspace, log=print) -> dict:
     log(f"KB: {s['kb']}  waiting for a raw file: {s['unassembled_threads']}")
     log(f"Images: {s['images'] or '-'}  questions: {s['questions'] or '-'}")
     log(f"Wiki: {s['wiki']}")
-    log("\nNext:")
+    hint = " (/kb-sync in Copilot Chat does what is marked Copilot)" if any("Copilot:" in a for a in s["next"]) else ""
+    log(f"\nNext{hint}:")
     for i, a in enumerate(s["next"], 1):
         log(f"  {i}. {a}")
     return s

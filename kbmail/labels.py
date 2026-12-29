@@ -14,7 +14,9 @@ Every message that is neither gets its label from Copilot: there are no keyword 
 from __future__ import annotations
 
 import csv
+import io
 import json
+import locale
 import os
 import subprocess
 import sys
@@ -27,7 +29,7 @@ from kbmail.noise import render_clean
 from kbmail.records import fmt_people, fmt_person, message_index, read_body, read_message, threads
 from kbmail.redact import redact_for_copilot
 from kbmail.textutil import compact, now_iso
-from kbmail.workspace import OTHERS, Workspace
+from kbmail.workspace import OTHERS, Workspace, read_bytes, write_file
 
 LABELS = "state/labels.json"
 BATCHES = "state/label_batches.json"
@@ -202,7 +204,8 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
     if limit:
         pending = pending[:limit]
     if not pending:
-        log("Nothing to label: every message is labeled or already in an open batch.")
+        n = len(state["open"])
+        log(f"Nothing new to label; {n} open batch(es) in {WORKDIR}/." if n else "Nothing to label.")
         return []
     hist = History.of(ws)
     written = []
@@ -264,7 +267,7 @@ def prepare_batches(ws: Workspace, batch_size: int | None = None, limit: int | N
     ws.record_run("label_prepare", batches=len(written), messages=len(pending))
     log(
         f"Wrote {len(written)} batch file(s) for {len(pending)} message(s) in {WORKDIR}/. "
-        "Next: run /kb-label in Copilot Chat, then `kbmail label import`."
+        "Next: /kb-label in Copilot Chat."
     )
     return written
 
@@ -341,7 +344,11 @@ def import_results(ws: Workspace, log=print) -> dict:
     log(
         f"Imported {summary['imported']} label(s), {summary['batches']} batch(es) complete; "
         f"{summary['errors']} bad line(s), {summary['missing']} message(s) without a label. Next: "
-        + ("correct the lines above and import again." if summary["missing"] else "`kbmail review`.")
+        + (
+            "correct the lines above and import again."
+            if summary["missing"]
+            else "the user confirms them (`kbmail review`)."
+        )
     )
     return summary
 
@@ -467,66 +474,106 @@ def interactive_review(
     with workspace_lock(ws, "review"):  # every answer is saved above; runs.json is shared state too
         ws.record_run("review", **stats)
     out(f"\nReview saved: {stats}")
+    if stats["confirmed"] or stats["changed"]:
+        out("Next: tell Copilot that you are done, or type /kb-sync in Copilot Chat. It goes on from here.")
     return stats
 
 
 # ---------------------------------------------------------------- CSV round trip (Excel review)
 
 CSV_FILE = "review/labels_review.csv"
+ACCEPT = ("ok", "y", "yes", "✓")
+
+
+def _csv_rows(ws: Workspace) -> list[dict]:
+    """The review list as Excel saved it: maybe in the code page of Windows, in some countries with semicolons."""
+    data = read_bytes(ws.path(CSV_FILE)) or b""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode(locale.getencoding(), errors="replace")
+    return list(csv.DictReader(io.StringIO(text), delimiter=";" if text.startswith("id;") else ","))
+
+
+def _cell(text: str) -> str:
+    """Text from a mail, which Excel must not take for a formula."""
+    return f"'{text}" if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
 
 
 def export_csv(ws: Workspace, source: str = "proposed", log=print) -> str:
+    """Write the review list for Excel. Decisions in an earlier list that nobody has imported yet are kept, except an
+    "ok" to a proposal that has changed since."""
     labels = load_labels(ws)
     index = message_index(ws)
+    earlier = {r.get("id"): r for r in _csv_rows(ws) if (r.get("decision") or "").strip()}
+    kept = 0
+    buf = io.StringIO(newline="")
+    w = csv.writer(buf)
+    w.writerow(["id", "date", "from", "subject", "proposed", "confidence", "reason", "decision"])
+    for mid in review_queue(ws, source):
+        rec = index.get(mid)
+        if not rec:
+            continue
+        lab = labels[mid]
+        proposed = ";".join(lab["labels"])
+        old = earlier.get(mid, {})
+        decision = (old.get("decision") or "").strip()
+        if decision.lower() in ACCEPT and old.get("proposed") != proposed:
+            decision = ""
+        kept += bool(decision)
+        w.writerow(
+            [
+                mid,
+                rec.get("date", "")[:16],
+                _cell((rec.get("from") or {}).get("email") or ""),
+                _cell(redact_for_copilot(ws, rec.get("subject") or "")),  # which may show the list in the chat
+                proposed,
+                lab.get("confidence"),
+                _cell(lab.get("reason") or ""),
+                decision,
+            ]
+        )
     p = ws.path(CSV_FILE)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("w", encoding="utf-8-sig", newline="") as f:  # utf-8-sig so Excel shows non-ASCII names correctly
-        w = csv.writer(f)
-        w.writerow(["id", "date", "from", "subject", "proposed", "confidence", "reason", "decision"])
-        for mid in review_queue(ws, source):
-            rec = index.get(mid)
-            if not rec:
-                continue
-            lab = labels[mid]
-            w.writerow(
-                [
-                    mid,
-                    rec.get("date", "")[:16],
-                    (rec.get("from") or {}).get("email", ""),
-                    rec.get("subject", ""),
-                    ";".join(lab["labels"]),
-                    lab.get("confidence"),
-                    lab.get("reason", ""),
-                    "",
-                ]
-            )
+    write_file(p, "\ufeff" + buf.getvalue())  # with the mark, Excel shows non-ASCII names correctly
     log(
-        f"Wrote {ws.rel(p)}. Fill 'decision' with: ok | area names separated by ';' | blank = undecided. "
-        "Then `kbmail review import-csv`."
+        f"Wrote {ws.rel(p)}" + (f" with {kept} decision(s) from the earlier list" if kept else "") + ". The user fills "
+        "'decision': ok | area names separated by ';' | blank = undecided. Then `kbmail review import-csv`."
     )
     return ws.rel(p)
 
 
 def import_csv(ws: Workspace, log=print) -> dict:
+    """Take over the decisions in the review list. Importing it again changes nothing."""
     labels = load_labels(ws)
     stats = {"confirmed": 0, "changed": 0, "invalid": 0}
-    with ws.path(CSV_FILE).open(encoding="utf-8-sig", newline="") as f:
-        for row in csv.DictReader(f):
-            mid, dec = row["id"], (row.get("decision") or "").strip()
-            if not dec or mid not in labels:
+    if not ws.path(CSV_FILE).exists():
+        log(f"No review list: `kbmail review export-csv` writes {CSV_FILE}.")
+        return stats
+    for row in _csv_rows(ws):
+        mid, dec = row.get("id"), (row.get("decision") or "").strip()
+        lab = labels.get(mid)
+        if not dec or not lab:
+            continue
+        done = lab.get("status") == "confirmed"
+        if dec.lower() in ACCEPT:
+            if done:
                 continue
-            if dec.lower() in ("ok", "y", "yes", "✓"):
-                lab = labels[mid]
-                set_label(labels, mid, lab["labels"], "confirmed", "user", lab.get("confidence"), lab.get("reason", ""))
-                stats["confirmed"] += 1
-                continue
-            areas = [ws.normalize_label(x) for x in dec.replace(",", ";").split(";") if x.strip()]
-            if not areas or None in areas:
+            if row.get("proposed") != ";".join(lab["labels"]):  # the user said "ok" to something else
                 stats["invalid"] += 1
-                log(f"  {mid}: invalid decision {dec!r}")
+                log(f"  {mid}: is labeled {', '.join(lab['labels'])} by now; `kbmail review export-csv` shows it")
                 continue
-            set_label(labels, mid, areas, "confirmed", "user", 1.0, "set in CSV review")
-            stats["changed"] += 1
+            set_label(labels, mid, lab["labels"], "confirmed", "user", lab.get("confidence"), lab.get("reason", ""))
+            stats["confirmed"] += 1
+            continue
+        areas = [ws.normalize_label(x) for x in dec.replace(",", ";").split(";") if x.strip()]
+        if not areas or None in areas:
+            stats["invalid"] += 1
+            log(f"  {mid}: invalid decision {dec!r}")
+            continue
+        if done and lab["labels"] == areas:
+            continue
+        set_label(labels, mid, areas, "confirmed", "user", 1.0, "set in CSV review")
+        stats["changed"] += 1
     save_labels(ws, labels)
     ws.record_run("review", **stats)
     log(f"CSV review imported: {stats}")

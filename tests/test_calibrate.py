@@ -63,7 +63,7 @@ def test_corrections_are_measured_against_copilots_proposal(ws, mailbox):
 def test_due_shows_in_status_and_prepare_writes_the_evidence(ws, mailbox):
     ws = _setup(ws, mailbox, after_corrections=2, min_correction_rate=0.3)
     assert calibrate.due(ws)[0]
-    assert any("kbmail calibrate prepare" in a for a in collect(ws)["next"])
+    assert any("/kb-calibrate" in a and "2 of 4" in a for a in collect(ws)["next"])
     ctx = ws.path(calibrate.prepare(ws, log=quiet)).read_text(encoding="utf-8")
     assert "Corrections (2," in ctx
     assert "Copilot: infra (copilot thinks infra, confidence 0.7) -> user: payments" in ctx

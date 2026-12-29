@@ -12,9 +12,9 @@
    depends on a particular LLM API, so the same contracts work with Copilot Chat, Copilot CLI, or any
    other agent.
 3. **Deltas everywhere.** Each stage keeps its own state, so a rerun only touches new or changed items.
-4. **Human in the loop where it matters.** Choosing the areas, label confirmation, image descriptions without
-   vision, answers to open questions, relationship overrides. The user decides and Copilot runs the commands: for a
-   choice, a skill asks with the question tool, then runs `kbmail` with the answer ("Asking the user" in `AGENTS.md`).
+4. **Human in the loop where it matters.** Choosing the areas, label confirmation, area calibration, image descriptions
+   without vision, answers to open questions, relationship overrides. The user decides, and Copilot runs the commands:
+   all but the few that wait for input in the terminal ("Who runs the commands" in `AGENTS.md`).
 5. **Private data stays in the workspace.** The tool repo holds no data. The workspace holds data,
    state and the agent customizations (skills, agent, hook).
 
@@ -71,7 +71,7 @@ work/                       generated queues for Copilot
   wiki/queues.json          file versions listed by the last queues, for `kbmail wiki mark --queue <id>`
   people/PEOPLE_DIGEST.md, triage/TRIAGE.md, style/SAMPLES.md
 review/                     things for the human
-  labels_review.csv         optional Excel review
+  labels_review.csv         labels to confirm in Excel or in the chat (`kbmail review export-csv` / `import-csv`)
   images/                   pending images, descriptions.yaml, REVIEW.md, <id>.mmd
   questions.yaml            open questions + answers
 raw/                        knowledge sources for the wiki
@@ -163,6 +163,27 @@ the wiki has it, too. `kbmail kb tag` shows both states as Outlook categories:
 
 `kbmail kb add` selects a mail on the user's word: it goes to `kb_selection.json` like a decision by Copilot, with its id
 under `added`. When the conversation goes on, Copilot assesses it again, but can't drop what the user has added.
+
+## What is next: `kbmail status`
+
+The "Next" list is worked out from the state files each time. Copilot follows it in `/kb-sync`, so every item says whose
+it is: `Copilot:` names the skill or command it runs, `User:` what only the user knows or decides, and `WARNING:` (first)
+what is broken. Two rules keep a run from stopping early or never ending:
+
+* What is left to do is counted with the same code the commands use. `kb.status()` lists a thread as `to_convert` only
+  when `kb convert` would do something for it, and `questions.counts()` counts an answer as soon as it is in the file,
+  whatever its `status` says.
+* An item goes away once it is done. A thread that waits for the description of an image is an item for whoever
+  describes the image, not one for `kb convert`. An image Copilot can't read gets a description that says so and a
+  question to the user: left empty, it would hold up its thread and come back in every run.
+
+`review/questions.yaml` and `review/images/descriptions.yaml` are edited by hand. A typo there is a warning with the
+line, and the other items are still listed. Answers are read as the text that was typed (`answer: No` is an answer), and
+an entry added by hand gets the `id` and `status` it lacks.
+
+`review/labels_review.csv` is the way to confirm labels without the terminal. `kbmail review export-csv` keeps the
+decisions that are already in it, and `import-csv` takes an "ok" only for the label the user saw: when the proposal has
+changed since, it is reported. Importing the same list again changes nothing.
 
 ## Labeling and area calibration
 

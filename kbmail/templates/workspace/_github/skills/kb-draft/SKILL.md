@@ -14,5 +14,5 @@ The request is the text after `/kb-draft`: a topic, or a message/thread id to re
 4. Write `drafts/YYYY-MM-DD_<slug>.md` following [the draft template](./draft-template.md): front matter
    with `to`, `cc`, `subject`, `reply_to` (when replying), `sources`; body in the recipient's language and
    the user's style.
-5. Show the draft and a short list of sources and [CHECK] items. Offer `kbmail draft-outlook <file>` to
-   put it into Outlook Drafts (kbmail never sends).
+5. Show the draft and a short list of sources and [CHECK] items, and offer to put it into Outlook. When the user
+   wants that, run `kbmail draft-outlook <file>`: it saves the mail in Outlook's Drafts folder (kbmail never sends).

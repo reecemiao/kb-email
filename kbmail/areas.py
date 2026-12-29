@@ -147,7 +147,7 @@ def discover(ws: Workspace, max_threads: int | None = None, preview: int | None 
     old = rp.stat().st_mtime if rp.exists() else None  # the answer to an earlier digest is not a new one
     ws.save_json(STATE, {"created": now_iso(), "threads": digest, "proposals": [], "result_mtime": old})
     ws.record_run("areas_discover", threads=len(picked), candidates=len(candidates))
-    log(f"Wrote {DIGEST} ({len(picked)} of {len(candidates)} thread(s)). Next: run /kb-areas in Copilot Chat.")
+    log(f"Wrote {DIGEST} ({len(picked)} of {len(candidates)} thread(s)). Next: /kb-areas in Copilot Chat.")
     return ws.rel(p)
 
 
@@ -161,7 +161,7 @@ def import_proposals(ws: Workspace, log=print) -> dict:
     rp = ws.path(RESULT)
     summary = {"imported": 0, "errors": 0, "skipped": 0}
     if not digest or not rp.exists():
-        log(f"Nothing to import: run `kbmail areas discover`, then /kb-areas to write {RESULT}.")
+        log(f"Nothing to import: /kb-areas in Copilot Chat writes {RESULT} first.")
         return summary
     try:
         lines = read_answer(rp).splitlines()
@@ -365,7 +365,7 @@ def pick(
             f"Labels still use {', '.join(sorted(dropped))}, which is no longer an area: relabel that mail "
             "(`kbmail review --source all`)."
         )
-    out("Next: `kbmail label prepare`, then /kb-label in Copilot Chat.")
+    out("Next: /kb-label in Copilot Chat.")
     return [a["name"] for a in new]
 
 

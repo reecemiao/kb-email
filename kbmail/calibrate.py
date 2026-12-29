@@ -114,9 +114,8 @@ def due(ws: Workspace) -> tuple[bool, str]:
     after = ws.cfg("calibration.after_corrections", 10)
     rate = ws.cfg("calibration.min_correction_rate", 0.1)
     when = f"since the calibration on {since:%Y-%m-%d}" if since else "so far (never calibrated)"
-    why = f"you corrected {wrong} of {n} reviewed Copilot label(s) {when}"
-    if n:
-        why += f" ({wrong / n:.0%})"
+    share = f" ({wrong / n:.0%})" if n else ""
+    why = f"{wrong} of {n} reviewed Copilot label(s) corrected{share} {when}"
     return bool(n) and wrong >= after and wrong / n >= rate, why
 
 
@@ -350,7 +349,7 @@ def prepare(ws: Workspace, log=print) -> str | None:
     ws.record_run("calibrate_prepare", reviewed=ag["reviewed"], corrected=ag["corrected"], agreement=ag["agreement"])
     log(
         f"Wrote {CONTEXT}: {ag['corrected']} correction(s) in {ag['reviewed']} reviewed Copilot label(s). "
-        "Next: run /kb-calibrate in Copilot Chat, then `kbmail calibrate import`."
+        "Next: /kb-calibrate in Copilot Chat."
     )
     return ws.rel(p)
 
@@ -420,7 +419,7 @@ def import_result(ws: Workspace, note: str = "", requeue: bool = False, log=prin
     summary = {"changed": [], "errors": 0, "requeued": 0, "stale_batches": 0}
     rp = ws.path(RESULT)
     if not rp.exists():
-        log(f"Nothing to import: run `kbmail calibrate prepare`, then /kb-calibrate to write {RESULT}.")
+        log(f"Nothing to import: /kb-calibrate in Copilot Chat writes {RESULT} first.")
         summary["errors"] = 1
         return summary
     try:
@@ -492,7 +491,7 @@ def import_result(ws: Workspace, note: str = "", requeue: bool = False, log=prin
             f"{len(pending)} unreviewed Copilot label(s) were made with the old areas. Review them as usual, or "
             "label them again with `kbmail calibrate import --requeue` next time."
         )
-    log("Next: `kbmail label prepare`, then /kb-label.")
+    log("Next: /kb-label in Copilot Chat.")
     return summary
 
 

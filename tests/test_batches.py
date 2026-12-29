@@ -57,14 +57,14 @@ def test_a_corrected_answer_can_be_imported_again(mails):
     assert s["imported"] == 2 and s["errors"] == 2 and s["missing"] == 2 and s["batches"] == 0
     assert ids[1] in out[-2] and ids[3] in out[-2] and "import again" in out[-1]
     assert ws.path(b["file"]).exists() and list(_open(ws)) == ["batch_001"]
-    assert any("correct the result of batch_001" in a for a in collect(ws)["next"])
+    assert any("/kb-label" in a and "(2 message(s)" in a for a in collect(ws)["next"])
     assert main(["-w", str(ws.root), "label", "import"]) == 1  # unchanged: still incomplete
     assert len(load_labels(ws)[ids[0]]["history"]) == 0  # importing a line again changes nothing
 
     _write(ws, b, [_line(ids[1]), _line(ids[3])])  # only what was missing
-    assert any("kbmail label import" in a for a in collect(ws)["next"])
     assert main(["-w", str(ws.root), "label", "import"]) == 0
     assert set(load_labels(ws)) == set(ids) and _open(ws) == {}
+    assert not any("/kb-label" in a for a in collect(ws)["next"])
     assert ws.path("work/labeling/done/batch_001.md").exists() and not ws.path(b["file"]).exists()
 
 
@@ -150,7 +150,7 @@ def test_kb_selection_can_be_corrected_the_same_way(mails):
     _write(ws, b, [row(t) for t in b["threads"][:2]] + [row(b["threads"][2], decision="maybe")])
     assert main(["-w", str(ws.root), "kb", "import"]) == 1
     assert set(ws.load_json(kb.SELECTION)) == set(b["threads"][:2])
-    assert any("correct the result of batch_001" in a for a in collect(Workspace(ws.root))["next"])
+    assert any("/kb-select" in a and "(2 thread(s)" in a for a in collect(Workspace(ws.root))["next"])
     _write(ws, b, map(row, b["threads"]))
     assert main(["-w", str(ws.root), "kb", "import"]) == 0
     assert set(ws.load_json(kb.SELECTION)) == set(b["threads"]) and _open(ws, kb.SELECT_BATCHES) == {}
